@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.join(_here, '..', '..'))
 
 from dmatkit.grafik import anim  # noqa: E402
 from dmatkit.grafik import (anim_algorithmen as alg, anim_aussagenlogik as al,  # noqa: E402
-                            anim_induktion as ind, anim_kalkuel as kal,
+                            anim_graphen as gra, anim_induktion as ind, anim_kalkuel as kal,
                             anim_praedikate as pra, anim_rekursion as rek, anim_zaehlen as zae)
 
 #: Szenenschlüssel → Auftrag (je Szene mindestens ein Fall, einige mit Sonderfall).
@@ -37,6 +37,11 @@ JOBS = {
     "kombinationen": lambda: zae.job_from_kombinationen(5, 3),
     "inklusion": lambda: zae.job_from_inklusion(1000, (2, 3, 5)),
     "inklusion_zwei": lambda: zae.job_from_inklusion(100, (4, 6)),
+    "handshake": lambda: gra.job_from_handshake("A-B, B-C, C-A, C-D, D-E"),
+    "handshake_gerade": lambda: gra.job_from_handshake("A-B, B-C, C-D, D-A"),
+    "isomorphie": lambda: gra.job_from_isomorphie("A-B, B-C, C-D, D-E, E-F, F-A, A-D",
+                                                  "1-3, 3-5, 5-2, 2-4, 4-6, 6-1, 1-2"),
+    "adjazenzmatrix": lambda: gra.job_from_adjazenzmatrix("A-B, B-C, C-A, C-D, D-E"),
 }
 
 
@@ -61,6 +66,12 @@ def test_job_values():
     assert i["summe"] == 734          # wie dk.count_divisible(1000, [2, 3, 5])
     r = rek.job_from_aufrufbaum("mergeSort", [4, 6, 5, 1]).slides[0]
     assert r["aufrufe"] == 7 and r["ergebnis"] == "[1, 4, 5, 6]"
+    h = gra.job_from_handshake("A-B, B-C, C-A, C-D, D-E").slides[0]
+    assert (h["summe"], h["ungerade"]) == (10, ["C", "E"])          # wie gr.handshake(...).value
+    i = gra.job_from_isomorphie("A-B, B-C, C-A", "1-2, 2-3, 3-1").slides[0]
+    assert sorted(i["f"].values()) == ["1", "2", "3"]
+    a = gra.job_from_adjazenzmatrix("A-B, B-C").slides[0]
+    assert a["matrix"] == [[0, 1, 0], [1, 0, 1], [0, 1, 0]]
 
 
 def test_bad_input_is_rejected():
@@ -73,7 +84,12 @@ def test_bad_input_is_rejected():
            lambda: rek.job_from_aufrufbaum("mergeSort", list(range(32))),
            lambda: ind.job_from_domino(anzahl=2),
            lambda: zae.job_from_kombinationen(9, 3),
-           lambda: zae.job_from_inklusion(100, (2,))]
+           lambda: zae.job_from_inklusion(100, (2,)),
+           lambda: gra.job_from_handshake("A>B, B>C"),
+           lambda: gra.job_from_handshake("A-A, A-B"),
+           lambda: gra.job_from_handshake("A-B, B-C, C-D, D-E, E-F, F-G, G-H, H-I"),
+           lambda: gra.job_from_isomorphie("A-B, B-C", "1-2, 2-3, 3-1"),
+           lambda: gra.job_from_adjazenzmatrix("A-B, A-B")]
     for make in bad:
         try:
             make()
