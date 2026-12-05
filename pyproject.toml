@@ -27,3 +27,6 @@ dmatkit = "."
 "dmatkit.grafik" = "grafik"
 "dmatkit.aufgaben" = "aufgaben"
 "dmatkit.app" = "app"
+
+[tool.setuptools.package-data]
+dmatkit = ["assets/fonts/*"]      # Schriften und OFL-Lizenzen
