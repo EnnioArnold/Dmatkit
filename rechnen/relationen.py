@@ -55,7 +55,7 @@ MAX_ROWS = 60                  # Zeilen einer Tabelle im Rechenweg
 __all__ = ["RelationResult", "PropertiesResult", "ClassesResult", "HasseResult", "NAMED_RELATIONS",
            "PROPERTY_NAMES", "make_relation", "relation_complement", "relation_inverse", "relation_compose",
            "count_relations", "all_relations", "find_relation", "relation_properties", "relation_closure",
-           "relation_closures", "equivalence_classes", "residue_classes", "hasse_diagram", "power_set"]
+           "relation_closures", "equivalence_classes", "residue_classes", "hasse_diagram"]
 
 
 # ==========================================================================
