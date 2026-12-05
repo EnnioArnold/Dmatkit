@@ -3,8 +3,9 @@
 Zeichnen: Syntaxbäume, Wahrheitstabellen, Resolution, Binärzahlen, Quantoren
 und Wachstum von Algorithmen.
 
-Gestaltung im Swiss Style wie lialkit/anakit: Schwarz/Weiss, ein Rot (#e60000),
-Grautöne, keine Rundungen. Jede Funktion gibt eine `matplotlib.figure.Figure`
+Gestaltung wie die App (Tokens aus design.py, Replicate-Look): Creme-Grund, Tinte,
+Orange als einziger Akzent (Hervorhebung), Hairline-Gitter, Geist, Titel in
+Bricolage Grotesque. Jede Funktion gibt eine `matplotlib.figure.Figure`
 zurück, mit `dark=True` die dunkle Variante. Es wird nie `plt.show()` benutzt
 und kein pyplot-Zustand angelegt — die Figuren hängen an keinem Fenster und
 funktionieren mit jedem Backend (auch Agg).
@@ -53,12 +54,13 @@ __all__ = [
     "plot_steps", "plot_halving", "plot_recursion_tree", "has_plotly", "plotly_growth", "COLORS",
 ]
 
-# Farben kommen zentral aus design.py (ElevenLabs-inspiriert): Tinte, Hairline-Gitter,
-# Pastell für Flächen. accent = Tinte; red/good tragen Bedeutung (falsch/wahr).
-INK = ds.INK
-RED = ds.ERROR_FILL
-GREY = ds.MUTED
-COLORS = list(ds.PLOT_LIGHT["series"])
+# Farben kommen zentral aus design.py (Replicate): Tinte, Orange als einziger Akzent,
+# Hairline-Gitter. red/good tragen Bedeutung (falsch/wahr); Hilfslinien sind Ash gestrichelt.
+INK = ds.PLOT_INK
+RED = ds.PLOT_ACCENT       # Name bleibt (API): Orange, Hervorhebung
+GREY = ds.PLOT_MUTED
+COLORS = list(ds.PLOT_COLORS)
+ds.register_mpl_fonts()
 
 MAX_PLOT_VARS = 6          # 2^6 = 64 Tabellenzeilen passen noch gut aufs Blatt
 MAX_TREE_NODES = 300
@@ -75,7 +77,7 @@ MAX_TIME = 8.0             # Sekunden Rechenzeit für eine Wachstumszeichnung
 _LIGHT = dict(ds.PLOT_LIGHT)
 _DARK = dict(ds.PLOT_DARK)
 
-_FONT_WISH = list(ds.UI_FONTS) + ["Helvetica Neue", "Helvetica", "Arial", "Liberation Sans", "DejaVu Sans"]
+_FONT_WISH = list(ds.FONT_UI) + ["Liberation Sans", "DejaVu Sans"]
 _STYLES = ["-", "--", "-.", ":"]
 
 
@@ -94,6 +96,14 @@ def _fonts() -> tuple:
     return tuple(out)
 
 
+@functools.lru_cache(maxsize=1)
+def _display() -> tuple:
+    """Titelschrift (Bricolage Grotesque 700), DejaVu zuletzt für ¬ ∧ ∨ ⊕ → ↔."""
+    from matplotlib import font_manager
+    have = {f.name for f in font_manager.fontManager.ttflist}
+    return tuple([f for f in ds.FONT_DISPLAY if f in have and f != "DejaVu Sans"] + ["DejaVu Sans"])
+
+
 def _theme(dark: bool) -> dict:
     return dict(_DARK if dark else _LIGHT)
 
@@ -104,9 +114,9 @@ def _rc(th: dict) -> dict:
         "axes.unicode_minus": True, "figure.facecolor": th["bg"],
         "axes.facecolor": th["bg"], "savefig.facecolor": th["bg"],
         "text.color": th["fg"], "axes.labelcolor": th["fg"],
-        "axes.edgecolor": th["muted"], "xtick.color": th["fg"], "ytick.color": th["fg"],
+        "axes.edgecolor": th["grid"], "xtick.color": th["fg"], "ytick.color": th["fg"],
         "grid.color": th["grid"], "grid.linewidth": 0.8,
-        "lines.solid_capstyle": "butt", "lines.dash_capstyle": "butt",
+        "lines.solid_capstyle": "round", "lines.dash_capstyle": "round",
         "legend.frameon": False, "legend.facecolor": th["bg"],
         "axes.formatter.use_mathtext": False, "figure.dpi": 100,
     }
@@ -259,23 +269,23 @@ class _Sheet:
         self._renderer = self._probe.canvas.get_renderer()
 
     # -- Messen -----------------------------------------------------------
-    def w(self, s: str, size: float = 11, weight: str = "normal") -> float:
-        key = (s, size, weight)
+    def w(self, s: str, size: float = 11, weight: str = "normal", family=None) -> float:
+        key = (s, size, weight, tuple(family or ()))
         if key not in self._cache:
             from matplotlib.font_manager import FontProperties
-            prop = FontProperties(size=size, weight=weight)
+            prop = FontProperties(size=size, weight=weight, family=family)
             width, _h, _d = self._renderer.get_text_width_height_descent(str(s), prop, False)
             self._cache[key] = width / self._probe.dpi
         return self._cache[key]
 
-    def wrap(self, s: str, size: float, max_w: float, weight: str = "normal") -> list[str]:
+    def wrap(self, s: str, size: float, max_w: float, weight: str = "normal", family=None) -> list[str]:
         """Bricht an Leerzeichen um, so dass jede Zeile höchstens max_w Zoll breit ist."""
         lines: list[str] = []
         for para in str(s).split("\n"):
             cur = ""
             for word in para.split(" "):
                 trial = word if not cur else cur + " " + word
-                if cur and self.w(trial, size, weight) > max_w:
+                if cur and self.w(trial, size, weight, family) > max_w:
                     lines.append(cur)
                     cur = word
                 else:
@@ -305,7 +315,7 @@ class _Sheet:
         from matplotlib.patches import Circle, FancyArrowPatch, Rectangle
         th, m = self.th, self.MARGIN
         tw = max(cw, self.MINW)
-        tlines = self.wrap(title, 13, tw, "bold") if title else []
+        tlines = self.wrap(title, 13, tw, "bold", list(_display())) if title else []
         slines = [ln for s in subs for ln in self.wrap(s, 10, tw)]
         head = len(tlines) * 0.27 + len(slines) * 0.2 + (0.2 if (tlines or slines) else 0)
         nat_w, nat_h = tw + 2 * m, head + ch + 2 * m
@@ -325,7 +335,7 @@ class _Sheet:
         y = -head + 0.13
         for ln in tlines:
             ax.text(0, y + 0.01, _esc(ln), fontsize=13 * k, fontweight="bold", color=th["fg"],
-                    ha="left", va="center_baseline")
+                    fontfamily=list(_display()), ha="left", va="center_baseline")
             y += 0.27
         for ln in slines:
             ax.text(0, y, _esc(ln), fontsize=10 * k, color=th["muted"], ha="left",
@@ -499,7 +509,7 @@ def plot_syntax_tree(tree, *, dark: bool = False, figsize=None, title=None):
     """
     Syntaxbaum von oben nach unten (Wurzel oben). Innere Knoten sind Kreise
     (lange Beschriftungen Rechtecke), Blätter grau abgesetzte Rechtecke, die
-    Wurzel hat einen roten Rand. Gleiche Teilformeln erscheinen als eigene Knoten.
+    Wurzel hat einen orangen Rand. Gleiche Teilformeln erscheinen als eigene Knoten.
 
     `tree`: eine `Formula`, ein Formeltext oder jedes Objekt mit `.label` (str)
     und `.children` (Folge solcher Objekte).
@@ -576,7 +586,7 @@ def _tt_cells(f, vars_, subs):
 def plot_truth_table(f, names=None, *, dark: bool = False, figsize=None, title=None):
     """
     Wahrheitstabelle: eine Spalte pro Variable, dann je Teilformel (von innen nach
-    aussen), ganz rechts das Ergebnis (rot hervorgehoben). Zeilen mit Ergebnis 1
+    aussen), ganz rechts das Ergebnis (orange hervorgehoben). Zeilen mit Ergebnis 1
     sind leicht getönt.
 
     `names` legt die Variablen und ihre Reihenfolge fest (auch zusätzliche).
@@ -762,9 +772,9 @@ def _origin_kind(n: dict) -> str:
 def plot_resolution(graph, *, dark: bool = False, figsize=None, title=None):
     """
     Resolutionsgraph aus `list[dict]` (Schlüssel `id`, `clause`, `parents`, `origin`):
-    Klauseln der Wissensbasis (weiss) und die negierte Anfrage (rot umrandet) oben,
+    Klauseln der Wissensbasis (weiss) und die negierte Anfrage (orange umrandet) oben,
     Resolventen (grau) darunter in Ebenen, Pfeile von den Eltern, die leere Klausel □
-    rot ausgefüllt.
+    dunkelorange ausgefüllt.
 
         plot_resolution([
             {"id": 1, "clause": "{A}",  "parents": (),     "origin": "Wissensbasis"},
@@ -935,7 +945,7 @@ def plot_bits(value, width: int = 8, signed: bool = False, *, dark: bool = False
     """
     Stellenwerttabelle einer Binärzahl: Potenzen 2⁷ … 2⁰, Stellenwerte 128 … 1 und
     die Bits darunter, dazu die Summe. Mit `signed=True` ist das höchste Bit das
-    Vorzeichenbit des Zweierkomplements (Wert −2^(width−1), rot markiert).
+    Vorzeichenbit des Zweierkomplements (Wert −2^(width−1), orange markiert).
 
     `value`: ganze Zahl (Dezimalwert) oder Bitmuster als Text ("10110101", "0b1011").
 
@@ -1083,6 +1093,12 @@ def plot_quantifier(universe, truth, *, name: str = "P", variables=None,
         sh = _Sheet(th)
         good, bad = th["good"], th["red"]
         on = th["on_color"]
+
+        def box(x, y, w, h, t):
+            """wahr = grüne Fläche, falsch = helle Fläche mit Rand (keine grosse rote Fläche)."""
+            sh.rect(x, y, w, h, fill=good if t else th["tint"], edge=None if t else bad,
+                    lw=0 if t else 1.2, z=1)
+            return on if t else bad
         if not pair:
             if len(uni) > MAX_ELEMENTS_1D:
                 raise ValueError(f"Universum zu gross für eine Zeichnung "
@@ -1099,9 +1115,9 @@ def plot_quantifier(universe, truth, *, name: str = "P", variables=None,
             for i, (s, t) in enumerate(zip(labels, tv)):
                 r, c = divmod(i, per)
                 x0, y0 = c * (cw + 0.06), r * (ch + 0.08)
-                sh.rect(x0, y0, cw, ch, fill=good if t else bad, z=1)
-                sh.text(x0 + cw / 2, y0 + 0.26, s, 11, on, "bold")
-                sh.text(x0 + cw / 2, y0 + 0.54, "✓" if t else "✗", 12, on, "bold")
+                col = box(x0, y0, cw, ch, t)
+                sh.text(x0 + cw / 2, y0 + 0.26, s, 11, col, "bold")
+                sh.text(x0 + cw / 2, y0 + 0.54, "✓" if t else "✗", 12, col, "bold")
                 if i == w_idx:
                     sh.rect(x0 - 0.04, y0 - 0.04, cw + 0.08, ch + 0.08, edge=th["fg"], lw=2.4, z=4)
                 if i == c_idx:
@@ -1154,8 +1170,8 @@ def plot_quantifier(universe, truth, *, name: str = "P", variables=None,
                         sh.text(cx + cs / 2, cy + cs / 2, "–", 10, th["muted"])
                         continue
                     vals.append(t)
-                    sh.rect(cx + 0.02, cy + 0.02, cs - 0.04, cs - 0.04, fill=good if t else bad, z=1)
-                    sh.text(cx + cs / 2, cy + cs / 2, "✓" if t else "✗", 13, on, "bold")
+                    col = box(cx + 0.02, cy + 0.02, cs - 0.04, cs - 0.04, t)
+                    sh.text(cx + cs / 2, cy + cs / 2, "✓" if t else "✗", 13, col, "bold")
                     if t and w_cell is None:
                         w_cell = (cx, cy)
                     if not t and c_cell is None:
@@ -1206,7 +1222,7 @@ def plot_quantifier(universe, truth, *, name: str = "P", variables=None,
         sh.rect(lx, ly - 0.09, 0.3, 0.18, fill=good, z=1)
         sh.text(lx + 0.4, ly, "wahr", 9, th["muted"], ha="left")
         lx += 0.9
-        sh.rect(lx, ly - 0.09, 0.3, 0.18, fill=bad, z=1)
+        sh.rect(lx, ly - 0.09, 0.3, 0.18, fill=th["tint"], edge=bad, lw=1.2, z=1)
         sh.text(lx + 0.4, ly, "falsch", 9, th["muted"], ha="left")
         lx += 1.0
         sh.rect(lx, ly - 0.09, 0.3, 0.18, edge=th["fg"], lw=2.0)
@@ -1531,7 +1547,7 @@ def plot_growth(funcs, n_max=None, log: bool = False, mark_limit=None, *, dark: 
 
     `n_max` (Standard 20) ist das grösste gezeichnete n. `log=True` zeichnet eine
     logarithmische y-Achse (Zehnerpotenzen, geht auch bei 2ⁿ oder n! über den
-    Zahlbereich hinaus). `mark_limit` zeichnet eine rote Linie (z. B. 6e10
+    Zahlbereich hinaus). `mark_limit` zeichnet eine gestrichelte Hilfslinie (z. B. 6e10
     Schritte pro Minute), markiert die Schnittpunkte und nennt in der Legende das
     grösste n, das noch unter der Linie bleibt.
 
@@ -1599,9 +1615,9 @@ def plot_growth(funcs, n_max=None, log: bool = False, mark_limit=None, *, dark: 
                         color=th["muted"])
         if limit is not None:
             ly = math.log10(limit) if log else limit
-            ax.axhline(ly, color=th["accent"], linewidth=1.3, linestyle="--", zorder=2)
+            ax.axhline(ly, color=th["ash"], linewidth=1.3, linestyle="--", zorder=2)
             ax.text(0.005, ly, f" Limit {_sci(limit)} Schritte", transform=ax.get_yaxis_transform(),
-                    ha="left", va="bottom", fontsize=9, color=th["accent"])
+                    ha="left", va="bottom", fontsize=9, color=th["muted"])
             for i, f in enumerate(fns):
                 n_star = maxes[i][0]
                 if 1 <= n_star <= n_max:
@@ -1612,11 +1628,12 @@ def plot_growth(funcs, n_max=None, log: bool = False, mark_limit=None, *, dark: 
                         color = series[i % len(series)]
                         ax.plot([n_star, n_star], [ax.get_ylim()[0], yv], color=color,
                                 linewidth=0.8, linestyle=":", zorder=2)
-                        ax.scatter([n_star], [yv], s=42, color=color, edgecolor=th["accent"],
+                        ax.scatter([n_star], [yv], s=42, color=color, edgecolor=th["fg"],
                                    linewidth=1.4, zorder=5)
         fig.legend(*ax.get_legend_handles_labels(), loc="outside right upper", fontsize=9.5)
         ax.set_title(_esc("Wachstum der Rechenschritte" if title is None else title),
-                     loc="left", fontsize=12, fontweight="bold")
+                     loc="left", fontsize=12, fontweight="bold",
+                     fontfamily=list(_display()))
         return fig
 
 
@@ -1635,7 +1652,7 @@ def plot_steps(ns, steps, fit=None, *, log: bool = False, dark: bool = False, fi
                title=None):
     """
     Gemessene Rechenschritte über n als Punkte, optional mit einer angepassten
-    Formel in n (Text wie bei `plot_growth`, oder Callable) als roter Linie.
+    Formel in n (Text wie bei `plot_growth`, oder Callable) als orange Linie.
 
         plot_steps([1, 2, 4, 8, 16], [3, 7, 15, 31, 63], fit="4*n - 1")
     """
@@ -1683,7 +1700,7 @@ def plot_steps(ns, steps, fit=None, *, log: bool = False, dark: bool = False, fi
                 ax.set_ylim(bottom=0)
         ax.legend(loc="upper left", fontsize=9.5)
         ax.set_title(_esc("Gemessene Rechenschritte" if title is None else title), loc="left",
-                     fontsize=12, fontweight="bold")
+                     fontsize=12, fontweight="bold", fontfamily=list(_display()))
         return fig
 
 
@@ -1734,7 +1751,8 @@ def plot_halving(x, *, dark: bool = False, figsize=None, title=None):
         if x.bit_length() > 6:
             ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _p: _sci(v)))
         ttl = (f"x = {x}:  ⌊log₂ {x}⌋ + 1 = {k} Durchläufe" if title is None else title)
-        ax.set_title(_esc(ttl), loc="left", fontsize=12, fontweight="bold")
+        ax.set_title(_esc(ttl), loc="left", fontsize=12, fontweight="bold",
+                     fontfamily=list(_display()))
         return fig
 
 
@@ -1803,7 +1821,8 @@ def plot_tiling(grid, hole=None, *, dark: bool = False, figsize=None, title=None
         ax.set_aspect("equal")
         ax.axis("off")
         tiles = len({v for row in grid for v in row if v})
-        ax.set_title(f"Parkettierung  ({tiles} Winkel-Fliesen)" if title is None else title, color=th["fg"])
+        ax.set_title(f"Parkettierung  ({tiles} Winkel-Fliesen)" if title is None else title, color=th["fg"],
+                     fontfamily=list(_display()), fontweight="bold")
         return fig
 
 
@@ -1864,7 +1883,7 @@ def plotly_growth(funcs, n_max=None, log: bool = False, mark_limit=None, *, dark
         ticks = list(range(lo, top + 1, step))
         yaxis.update(tickvals=ticks, ticktext=[_tick_pow10(t) for t in ticks])
     if limit is not None:
-        fig.add_hline(y=math.log10(limit) if log else limit, line=dict(color=th["accent"], dash="dash"),
+        fig.add_hline(y=math.log10(limit) if log else limit, line=dict(color=th["ash"], dash="dash"),
                       annotation_text=f"Limit {_sci(limit)}")
         for i, f in enumerate(fns):
             n_star = maxes[i][0]
@@ -1876,7 +1895,7 @@ def plotly_growth(funcs, n_max=None, log: bool = False, mark_limit=None, *, dark
     fig.update_layout(
         title="Wachstum der Rechenschritte" if title is None else title,
         template="plotly_dark" if dark else "simple_white", paper_bgcolor=th["bg"],
-        plot_bgcolor=th["bg"], font=dict(family="Inter, Helvetica Neue, Helvetica, Arial, sans-serif",
+        plot_bgcolor=th["bg"], font=dict(family="Geist, Helvetica Neue, Helvetica, Arial, sans-serif",
                                          color=th["fg"]),
         xaxis=dict(title="n  (Eingabegrösse)", **axis), yaxis=yaxis, height=520,
         margin=dict(l=10, r=10, t=50, b=10))
