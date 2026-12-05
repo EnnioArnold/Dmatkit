@@ -1881,3 +1881,7 @@ def plotly_growth(funcs, n_max=None, log: bool = False, mark_limit=None, *, dark
         xaxis=dict(title="n  (Eingabegrösse)", **axis), yaxis=yaxis, height=520,
         margin=dict(l=10, r=10, t=50, b=10))
     return fig
+
+
+# Zeichnungen zu Relationen und Graphen (SW10 bis SW12) stehen in plots_graph.py; hier als Kurznamen.
+from .plots_graph import plot_graph, plot_hasse, plot_relation  # noqa: E402,F401
