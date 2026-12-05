@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""
+Tests für die Themen-Animationen (anim_<thema>.py): Aufträge, Fehlerfälle und
+ein echter Render jeder Szene in niedriger Auflösung.
+Start: python3 tests/tests_anim_neu.py
+
+Gerendert wird nur, wenn manimgx (oder Manim CE) installiert ist; sonst bleiben
+die Render-Tests übersprungen. Jede Szene braucht etwa 1 bis 3 Sekunden.
+"""
+import os
+import sys
+import tempfile
+
+_here = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(_here, '..', '..'))
+
+from dmatkit.grafik import anim  # noqa: E402
+from dmatkit.grafik import (anim_algorithmen as alg, anim_aussagenlogik as al,  # noqa: E402
+                            anim_induktion as ind, anim_kalkuel as kal,
+                            anim_praedikate as pra, anim_rekursion as rek, anim_zaehlen as zae)
+
+#: Szenenschlüssel → Auftrag (je Szene mindestens ein Fall, einige mit Sonderfall).
+JOBS = {
+    "wahrheitstabelle": lambda: al.job_from_wahrheitstabelle("(A or B) and not C"),
+    "aequivalenz": lambda: al.job_from_aequivalenz("(~(~P | ~Q) & (P -> Q)) -> P"),
+    "quantoren_alle": lambda: pra.job_from_quantoren("forall", range(5, 14), "x < 10"),
+    "quantoren_exists": lambda: pra.job_from_quantoren("exists", [3, 5, 8, 9], "x % 2 == 0"),
+    "quantoren_alle_wahr": lambda: pra.job_from_quantoren("forall", [2, 4, 6], "x % 2 == 0"),
+    "resolution": lambda: kal.job_from_resolution(["A -> B", "B -> C"], "A -> C"),
+    "schlussregel": lambda: kal.job_from_schlussregel(["A -> B", "B -> C", "A"], "C"),
+    "wachstum": lambda: alg.job_from_wachstum(),
+    "o_notation": lambda: alg.job_from_o_notation("3*n**2+10*n", "n**2", C=4, x0=10),
+    "aufrufbaum_merge": lambda: rek.job_from_aufrufbaum("mergeSort", [4, 6, 5, 1, 7, 4, 3, 1]),
+    "aufrufbaum_kette": lambda: rek.job_from_aufrufbaum("fakultaet", 5),
+    "domino": lambda: ind.job_from_domino("1 + 3 + … + (2n − 1) = n²"),
+    "induktion_quadrate": lambda: ind.job_from_induktion_quadrate(5),
+    "kombinationen": lambda: zae.job_from_kombinationen(5, 3),
+    "inklusion": lambda: zae.job_from_inklusion(1000, (2, 3, 5)),
+    "inklusion_zwei": lambda: zae.job_from_inklusion(100, (4, 6)),
+}
+
+
+def test_every_scene_is_registered():
+    for name, make in JOBS.items():
+        job = make()
+        assert job.scene in anim.SCENE_NAMES and job.scene in anim._BUILDERS, name
+        assert job.scene in anim._ERWARTET, name
+        assert anim.AnimationJob.from_json(job.to_json()) == job, name
+
+
+def test_job_values():
+    t = al.job_from_wahrheitstabelle("(A or B) and not C").slides[0]
+    assert t["kopf"][-1] == "(A ∨ B) ∧ ¬C" and [r[-1] for r in t["zeilen"]].count("1") == 3
+    assert al.job_from_aequivalenz("(~(~P | ~Q) & (P -> Q)) -> P").slides[0]["einstufung"] == "Tautologie"
+    q = pra.job_from_quantoren("exists", [3, 5, 8], "x % 2 == 0").slides[0]
+    assert q["werte"] == [False, False, True]
+    assert kal.job_from_resolution(["A -> B", "B -> C"], "A -> C").slides[0]["knoten"][-1]["klausel"] == "□"
+    z = zae.job_from_kombinationen(5, 3).slides[0]
+    assert (z["anzahl"], z["geordnet"], z["reihenfolgen"], len(z["gruppen"])) == (10, 60, 6, 10)
+    i = zae.job_from_inklusion(1000, (2, 3, 5)).slides[0]
+    assert i["summe"] == 734          # wie dk.count_divisible(1000, [2, 3, 5])
+    r = rek.job_from_aufrufbaum("mergeSort", [4, 6, 5, 1]).slides[0]
+    assert r["aufrufe"] == 7 and r["ergebnis"] == "[1, 4, 5, 6]"
+
+
+def test_bad_input_is_rejected():
+    bad = [lambda: al.job_from_wahrheitstabelle("A and B and C and D and E"),
+           lambda: al.job_from_wahrheitstabelle("A"),
+           lambda: pra.job_from_quantoren("immer", [1], "x > 0"),
+           lambda: pra.job_from_quantoren("forall", range(30), "x > 0"),
+           lambda: kal.job_from_schlussregel(["A"], "B"),
+           lambda: alg.job_from_o_notation("n**2", "n", C=1, x0=1),
+           lambda: rek.job_from_aufrufbaum("mergeSort", list(range(32))),
+           lambda: ind.job_from_domino(anzahl=2),
+           lambda: zae.job_from_kombinationen(9, 3),
+           lambda: zae.job_from_inklusion(100, (2,))]
+    for make in bad:
+        try:
+            make()
+        except ValueError:
+            continue
+        raise AssertionError("ValueError erwartet")
+
+
+def test_render_every_scene():
+    ok, why = anim.manim_available()
+    if not ok:
+        print("übersprungen:", why)
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, make in JOBS.items():
+            mp4 = anim.render(make(), out_dir=os.path.join(tmp, name), timeout=300)
+            assert mp4.exists() and mp4.stat().st_size > 20_000, (name, mp4)
+
+
+if __name__ == "__main__":
+    fails = 0
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            try:
+                fn()
+                print("ok  ", name)
+            except Exception as e:  # noqa: BLE001
+                import traceback
+                fails += 1
+                print("FAIL", name, repr(e))
+                traceback.print_exc()
+    print("alle Tests bestanden" if not fails else f"{fails} Test(s) fehlgeschlagen")
+    sys.exit(1 if fails else 0)
