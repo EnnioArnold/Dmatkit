@@ -450,6 +450,8 @@ _neue_szenen("algorithmen", {"wachstum": 12, "o_notation": 12},
 _neue_szenen("rekursion", {"aufrufbaum": 14}, aufrufbaum="AufrufbaumScene")
 _neue_szenen("induktion", {"domino": 12, "induktion_quadrate": 12},
              domino="DominoScene", induktion_quadrate="InduktionQuadrateScene")
+_neue_szenen("zaehlen", {"kombinationen": 14, "inklusion": 12},
+             kombinationen="KombinationenScene", inklusion="InklusionScene")
 
 # --------------------------------------------------------------------------
 # Rendern
