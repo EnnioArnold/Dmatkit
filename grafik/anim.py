@@ -445,6 +445,8 @@ _neue_szenen("praedikate", {"quantoren": 12}, quantoren="QuantorenScene")
 
 _neue_szenen("kalkuel", {"resolution": 14, "schlussregel": 10},
              resolution="ResolutionScene", schlussregel="SchlussregelScene")
+_neue_szenen("algorithmen", {"wachstum": 12, "o_notation": 12},
+             wachstum="WachstumScene", o_notation="ONotationScene")
 
 # --------------------------------------------------------------------------
 # Rendern
