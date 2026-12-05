@@ -17,7 +17,8 @@ sys.path.insert(0, os.path.join(_here, '..', '..'))
 from dmatkit.grafik import anim  # noqa: E402
 from dmatkit.grafik import (anim_algorithmen as alg, anim_aussagenlogik as al,  # noqa: E402
                             anim_graphen as gra, anim_induktion as ind, anim_kalkuel as kal,
-                            anim_praedikate as pra, anim_rekursion as rek, anim_zaehlen as zae)
+                            anim_praedikate as pra, anim_rekursion as rek, anim_relationen as rel,
+                            anim_zaehlen as zae)
 
 #: Szenenschlüssel → Auftrag (je Szene mindestens ein Fall, einige mit Sonderfall).
 JOBS = {
@@ -42,7 +43,23 @@ JOBS = {
     "isomorphie": lambda: gra.job_from_isomorphie("A-B, B-C, C-D, D-E, E-F, F-A, A-D",
                                                   "1-3, 3-5, 5-2, 2-4, 4-6, 6-1, 1-2"),
     "adjazenzmatrix": lambda: gra.job_from_adjazenzmatrix("A-B, B-C, C-A, C-D, D-E"),
+    "verkettung": lambda: rel.job_from_verkettung([(1, "a"), (1, "b"), (2, "b"), (3, "c")],
+                                                  [("a", 10), ("b", 10), ("b", 20), ("c", 30), ("d", 40)]),
+    "huellen_transitiv": lambda: rel.job_from_huellen([(1, 2), (2, 3), (3, 4)], "transitiv", [1, 2, 3, 4]),
+    "huellen_symmetrisch": lambda: rel.job_from_huellen([(1, 2), (2, 3), (3, 3)], "symmetrisch"),
+    "huellen_reflexiv": lambda: rel.job_from_huellen([(1, 2), (2, 3), (3, 3)], "reflexiv"),
+    "huellen_nichts": lambda: rel.job_from_huellen([(1, 2), (2, 3), (1, 3)], "transitiv"),
+    "restklassen": lambda: rel.job_from_restklassen(3),
+    "aequivalenzklassen": lambda: rel.job_from_aequivalenzklassen(
+        "[1,1],[2,2],[3,3],[4,4],[5,5],[6,6],[1,4],[4,1],[2,5],[5,2],[3,6],[6,3]", [1, 2, 3, 4, 5, 6]),
+    "hasse": lambda: rel.job_from_hasse(_teiler(), [1, 2, 3, 4, 6, 8, 12]),
+    "hasse_kette": lambda: rel.job_from_hasse([(1, 1), (2, 2), (3, 3), (1, 2), (2, 3), (1, 3)]),
 }
+
+
+def _teiler():
+    from dmatkit.rechnen import relationen as rl
+    return rl.make_relation("istTeilerVon", [1, 2, 3, 4, 6, 8, 12]).relation
 
 
 def test_every_scene_is_registered():
@@ -72,6 +89,15 @@ def test_job_values():
     assert sorted(i["f"].values()) == ["1", "2", "3"]
     a = gra.job_from_adjazenzmatrix("A-B, B-C").slides[0]
     assert a["matrix"] == [[0, 1, 0], [1, 0, 1], [0, 1, 0]]
+    v = rel.job_from_verkettung([(1, 2), (2, 3)], [(2, 5), (3, 6)]).slides[0]
+    assert v["ergebnis"] == [["1", "5"], ["2", "6"]] and v["wege"] == [["1", "2", "5"], ["2", "3", "6"]]
+    t = rel.job_from_huellen([(1, 2), (2, 3), (3, 4)], "transitiv").slides[0]
+    assert [len(r) for r in t["schritte"]] == [2, 1] and t["huelle"] == 6
+    assert t["schritte"][1] == [["1", "4", "2"]] or t["schritte"][1] == [["1", "4", "3"]]
+    k = rel.job_from_restklassen(3).slides[0]
+    assert [len(c) for c in k["klassen"]] == [3, 2, 2] and k["elemente"][0] == "-3"
+    h = rel.job_from_hasse(_teiler(), [1, 2, 3, 4, 6, 8, 12]).slides[0]
+    assert (h["minimal"], sorted(h["maximal"], key=int), len(h["kanten"]), len(h["paare"])) == (["1"], ["8", "12"], 8, 15)
 
 
 def test_bad_input_is_rejected():
@@ -89,7 +115,13 @@ def test_bad_input_is_rejected():
            lambda: gra.job_from_handshake("A-A, A-B"),
            lambda: gra.job_from_handshake("A-B, B-C, C-D, D-E, E-F, F-G, G-H, H-I"),
            lambda: gra.job_from_isomorphie("A-B, B-C", "1-2, 2-3, 3-1"),
-           lambda: gra.job_from_adjazenzmatrix("A-B, A-B")]
+           lambda: gra.job_from_adjazenzmatrix("A-B, A-B"),
+           lambda: rel.job_from_verkettung([], [(1, 2)]),
+           lambda: rel.job_from_huellen([(1, 2)], "unsinn"),
+           lambda: rel.job_from_huellen([(i, i + 1) for i in range(1, 9)], "transitiv"),
+           lambda: rel.job_from_restklassen(9),
+           lambda: rel.job_from_aequivalenzklassen([(1, 1), (2, 2), (1, 2)]),
+           lambda: rel.job_from_hasse([(1, 2), (2, 1)])]
     for make in bad:
         try:
             make()
