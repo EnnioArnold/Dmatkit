@@ -424,6 +424,42 @@ def _build_scenes():
 
 
 # --------------------------------------------------------------------------
+# Themen-Szenen (didaktischer 3Blue1Brown-Stil): je Thema eine Datei anim_<thema>.py
+# mit build_scenes() und den job_from_*-Helfern; hier nur angemeldet.
+# --------------------------------------------------------------------------
+
+#: Welche Funktion die Szene baut (alles andere kommt aus _build_scenes).
+_BUILDERS: dict[str, str] = {}
+#: Ungefähre Zahl der Teilanimationen je Szene, für den Fortschrittsbalken.
+_ERWARTET: dict[str, int] = {}
+
+
+def _neue_szenen(modul: str, erwartet: dict[str, int], **szenen: str) -> None:
+    """Meldet die Szenen aus anim_<modul>.py an (Klassenname je Schlüssel); gebaut wird erst im Kindprozess."""
+    name = f"_build_{modul}_scenes"
+    globals()[name] = lambda: importlib.import_module(f".anim_{modul}", __package__).build_scenes()
+    for key, cls in szenen.items():
+        SCENE_NAMES[key] = cls
+        _BUILDERS[key] = name
+    _ERWARTET.update(erwartet)
+
+
+_neue_szenen("aussagenlogik", {"wahrheitstabelle": 14, "aequivalenz": 14},
+             wahrheitstabelle="WahrheitstabelleScene", aequivalenz="AequivalenzScene")
+
+_neue_szenen("praedikate", {"quantoren": 12}, quantoren="QuantorenScene")
+
+_neue_szenen("kalkuel", {"resolution": 14, "schlussregel": 10},
+             resolution="ResolutionScene", schlussregel="SchlussregelScene")
+_neue_szenen("algorithmen", {"wachstum": 12, "o_notation": 12},
+             wachstum="WachstumScene", o_notation="ONotationScene")
+_neue_szenen("rekursion", {"aufrufbaum": 14}, aufrufbaum="AufrufbaumScene")
+_neue_szenen("induktion", {"domino": 12, "induktion_quadrate": 12},
+             domino="DominoScene", induktion_quadrate="InduktionQuadrateScene")
+_neue_szenen("zaehlen", {"kombinationen": 14, "inklusion": 12},
+             kombinationen="KombinationenScene", inklusion="InklusionScene")
+
+# --------------------------------------------------------------------------
 # Rendern
 # --------------------------------------------------------------------------
 
@@ -439,7 +475,7 @@ if {pkg!r} not in sys.modules:
     sys.modules[{pkg!r}] = _p
     _spec.loader.exec_module(_p)
 _mod = importlib.import_module({pkg!r} + ".grafik.anim")
-for _key, _cls in _mod._build_scenes().items():
+for _key, _cls in getattr(_mod, {builder!r})().items():
     _cls.__module__ = __name__
     globals()[_mod.SCENE_NAMES[_key]] = _cls
 '''
@@ -467,7 +503,8 @@ def render(job: AnimationJob, *, progress: Callable[[int, str], None] | None = N
     work = Path(out_dir) if out_dir else Path(tempfile.mkdtemp(prefix="dmatkit-anim-"))
     work.mkdir(parents=True, exist_ok=True)
     script = work / "scene_runner.py"
-    script.write_text(_RUNNER.format(pkg=(__package__ or here.name).split(".")[0], here=str(here)),
+    script.write_text(_RUNNER.format(pkg=(__package__ or here.name).split(".")[0], here=str(here),
+                                     builder=_BUILDERS.get(job.scene, "_build_scenes")),
                       encoding="utf-8")
 
     res, fps, flag = QUALITIES.get(job.quality, QUALITIES["low"])
@@ -491,7 +528,7 @@ def render(job: AnimationJob, *, progress: Callable[[int, str], None] | None = N
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=1)
     # Die Engine zählt je Animation von 0 bis 100; für einen Balken, der nicht
     # zurückspringt, zählen wir die abgeschlossenen Animationen mit.
-    expected = len(job.slides) * 8 + 3
+    expected = _ERWARTET.get(job.scene, len(job.slides) * 8 + 3)
     log: list[str] = []
     done = last = 0
     timed_out = threading.Event()
