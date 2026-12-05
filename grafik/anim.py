@@ -447,6 +447,7 @@ _neue_szenen("kalkuel", {"resolution": 14, "schlussregel": 10},
              resolution="ResolutionScene", schlussregel="SchlussregelScene")
 _neue_szenen("algorithmen", {"wachstum": 12, "o_notation": 12},
              wachstum="WachstumScene", o_notation="ONotationScene")
+_neue_szenen("rekursion", {"aufrufbaum": 14}, aufrufbaum="AufrufbaumScene")
 
 # --------------------------------------------------------------------------
 # Rendern
