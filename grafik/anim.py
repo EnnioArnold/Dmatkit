@@ -443,6 +443,8 @@ _neue_szenen("aussagenlogik", {"wahrheitstabelle": 14, "aequivalenz": 14},
 
 _neue_szenen("praedikate", {"quantoren": 12}, quantoren="QuantorenScene")
 
+_neue_szenen("kalkuel", {"resolution": 14, "schlussregel": 10},
+             resolution="ResolutionScene", schlussregel="SchlussregelScene")
 
 # --------------------------------------------------------------------------
 # Rendern
