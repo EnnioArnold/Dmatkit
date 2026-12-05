@@ -85,8 +85,9 @@ rechnen/    Rechenkern: core (Formelbaum, Parser), render (Rechenweg, Tabellen)
               induktion      SW7  schwache und starke Induktion, Parkettierung, Münzen, quickSort
               zaehlen        SW8  Summen-, Produkt-, Zuordnungsregel, sechs Zählprobleme, IPv4-Teilnetz
               zaehlkomplex   SW9  Inklusion und Exklusion, Zählen mit Rekursion, erzeugende Funktionen
-grafik/     Zeichnungen (plots)
+grafik/     Zeichnungen (plots), Animationen (anim), Partikel (particles)
 aufgaben/   Übungsaufgaben der Serien 1–9 (exercises), Prüfstände zum Selbstprogrammieren (uebung)
+assets/     Schriften mit OFL-Lizenzen
 docs/       Architektur-Diagramm
 tests/      ein Testskript je Modul
 ```
@@ -131,20 +132,26 @@ pruefe_dec_to_bin(meine_dec_to_bin)
 
 App, Zeichnungen und Animationen teilen sich ein Design, das `design.py` zentral
 festlegt (Farben, Radien, Schriften, Abstände). Vorlage ist eine unabhängige Analyse
-des ElevenLabs-Designsystems (Quelle: getdesign.md, DESIGN.md), keine Kopie.
+des Replicate-Designsystems (Quelle: getdesign.md/replicate/design-md), keine Kopie.
+Dieselben Tokens und Schriften nutzt das Schwesterprojekt lialkit.
 
-- Heller Off-White-Canvas `#f5f5f5`, warme Tinte `#292524`, weisse Karten mit 1px Hairline
-  und Radius 16, Pillen-Buttons (primär Tinte, sekundär Outline), Eingaben mit Radius 8.
-- Keine gesättigte Akzentfarbe. Pastell-Orbs (mint, peach, lavender, sky, rose) sind nur
-  Atmosphäre hinter Seitenkopf und leeren Zuständen. Wahr/Falsch und die Markierungen
-  im Rechenweg bleiben grün/rot, gedämpft als Flächen. Für Text und Flächen mit weisser
-  Schrift nutzt das Kit `#15803d`/`#b91c1c` statt `#16a34a`/`#dc2626`: die helleren Töne der
-  Vorlage erreichen auf Weiss/Pastell nur etwa 3.3:1, die dunkleren über 4.5:1.
-- Dunkel: Tinten-Canvas `#0c0a09` mit Karten in `#1c1917`.
-- Schriften: Inter für die Oberfläche, EB Garamond Light als Ersatz für die Display-Schrift
-  Waldenburg, Monospace für Code. Es liegen keine Schriftdateien im Repo; fehlt eine
-  Schrift, greift ein Rückfall (System-Sans, Georgia/Times). Inter und EB Garamond (Light)
-  liegen für Qt, Matplotlib und Manim als System-Schrift vor, etwa in `~/Library/Fonts`.
+- Creme-Canvas `#f9f7f3`, Tinte `#202020`, weisse Karten mit 1px Hairline, Pillen für alles
+  Interaktive, flach: keine Schatten. Code steht nur in dunklen Wells (`#202020`).
+- Orange `#ea2804` ist der einzige Akzent (Hervorhebung, Links, Fortschritt). Grün und
+  Rot-Orange tragen nur Bedeutung (wahr/falsch, Rechenweg-Markierung).
+- Zeichnungen: Original in Charcoal/Tinte, Ergebnis und Hervorhebung in Orange,
+  Hilfslinien Ash gestrichelt, Hintergrund Creme. Falsch-Felder sind helle Flächen mit
+  Rand statt grosser roter Flächen. Dunkel: `#202020` mit Hero-Glow `#ff6a3d` als Akzent.
+- Animationen: Creme mit Tinte und Orange (Fortschrittsleiste, Ergebnisband), dunkel
+  Schwarz mit Hero-Glow; weiche warme Glows statt Pastell-Orbs.
+- Schriften liegen in `assets/fonts/` (SIL OFL, Lizenzen daneben): Bricolage Grotesque
+  (Titel, Gewicht 700), Geist (Text, 400 und 600, nie 500), JetBrains Mono (Code).
+  `design.register_qt_fonts()` und `design.register_mpl_fonts()` melden sie an; Manim
+  liest sie über `font_paths`.
+- Partikel (`grafik/particles.py`): Funken an einem hervorgehobenen Punkt und Staub, der
+  sich zu einer Kurve sammelt. `funken_an_punkt(fig, punkt)` legt sie über jede fertige
+  Zeichnung. `app/partikel.py` und `app/orb.py` sind für die App vorbereitet, noch nicht
+  eingehängt.
 
 ## Das Fenster
 
