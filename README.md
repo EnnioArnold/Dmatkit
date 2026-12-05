@@ -2,9 +2,10 @@
 
 Diskrete Mathematik mit nachvollziehbarem Rechenweg, gebaut zum Modul
 DMATH-ALGO der HSLU (Diskrete Mathematik für Datenstrukturen und Algorithmen).
-Deckt die Semesterwochen 1 bis 9 ab: Elementare Datentypen, Aussagenlogik,
+Deckt die Semesterwochen 1 bis 12 ab: Elementare Datentypen, Aussagenlogik,
 Prädikatenlogik, Beweiskalkül, Analyse von Algorithmen, rekursive Algorithmen,
-mathematische Induktion, Zähltechniken und komplexere Zähltechniken. Schwesterprojekt von
+mathematische Induktion, Zähltechniken, komplexere Zähltechniken, Relationen,
+Graphen als Datenstruktur und spezielle Graphen. Schwesterprojekt von
 [lialkit](https://github.com/EnnioArnold/lialkit) (Lineare Algebra) und
 [anakit](https://github.com/EnnioArnold/Analysiskit) (Analysis).
 
@@ -60,6 +61,12 @@ dk.solve_recurrence([6, -9], 0, {0: 1, 1: 6})                # SW6: T(n) = 6T(n�
 dk.count_divisible(100000, [2, 3, 5, 7])                     # SW9: Inklusion und Exklusion  ->  77143
 dk.count_recursive("stairs", 10)                             # SW9: Treppe mit 10 Stufen, s(n) = s(n−1) + s(n−2)  ->  89
 dk.gf_coins([1, 2, 5], 15, ordered=True)                     # SW9: erzeugende Funktion  ->  1843 Folgen
+dk.relation_closure([(1, 2), (2, 3)], "transitiv")           # SW10: transitive Hülle, [1, 3] kommt dazu
+dk.hasse_diagram(dk.make_relation("istTeilerVon", [1, 2, 3, 4, 6, 8, 12]))   # SW10: Hasse-Diagramm
+dk.graph_storage(dk.graph("A-B, B-C, C-A"))                  # SW11: Adjazenzliste, -matrix, Inzidenzmatrix
+dk.is_isomorphic("A-B, B-C, C-D, D-E, E-A", "1-4, 4-2, 2-5, 5-3, 3-1")   # SW11: Isomorphie mit Abbildung f
+dk.planar_check(dk.complete_bipartite(3, 3).graph)           # SW12: nicht planar (The Utilities Problem)
+dk.assignment({"A": [1, 3], "B": [1, 7], "C": [1, 2]})       # SW12: perfektes Matching
 ```
 
 Formeln schreibst du wie im Unterricht: `and or not xor -> <->` oder mit
@@ -85,8 +92,11 @@ rechnen/    Rechenkern: core (Formelbaum, Parser), render (Rechenweg, Tabellen)
               induktion      SW7  schwache und starke Induktion, Parkettierung, Münzen, quickSort
               zaehlen        SW8  Summen-, Produkt-, Zuordnungsregel, sechs Zählprobleme, IPv4-Teilnetz
               zaehlkomplex   SW9  Inklusion und Exklusion, Zählen mit Rekursion, erzeugende Funktionen
-grafik/     Zeichnungen (plots)
-aufgaben/   Übungsaufgaben der Serien 1–9 (exercises), Prüfstände zum Selbstprogrammieren (uebung)
+              relationen     SW10 Verkettung, Eigenschaften, Hüllen, Äquivalenzklassen, Hasse-Diagramm
+              graphen        SW11 Nachbarschaft, Grad, Handshaking, Adjazenzliste/-matrix, Inzidenzmatrix, Isomorphie
+              spezialgraphen SW12 regulär, Clique, Matching, bipartit, planar (Euler), Bäume
+grafik/     Zeichnungen: plots, plots_graph (Relation, Hasse-Diagramm, Graph)
+aufgaben/   Übungsaufgaben der Serien 1–12 (exercises), Prüfstände zum Selbstprogrammieren (uebung)
 docs/       Architektur-Diagramm
 tests/      ein Testskript je Modul
 ```
@@ -166,15 +176,20 @@ Dunkelmodus ein, `plotly_growth` öffnet Wachstumskurven interaktiv.
 
 ```bash
 python3 tests/tests_datentypen.py     # ebenso aussagenlogik, praedikate, kalkuel,
-python3 tests/tests_algorithmen.py    # algorithmen, rekursion, induktion, zaehlen, zaehlkomplex, plots, exercises, uebung, app
+python3 tests/tests_algorithmen.py    # algorithmen, rekursion, induktion, zaehlen, zaehlkomplex, relationen, graphen, spezialgraphen,
+                                      # plots, plots_graph, exercises, uebung, app
 ```
 
 ## Noch nicht enthalten
 
-SW10 bis SW12 (Relationen, Graphentheorie und weitere Themen) sind noch nicht behandelt. Der Aufbau ist darauf
-ausgelegt: ein neues Modul in `rechnen/`, seine Namen in `__init__.py`, ein Testskript.
+Das Fenster (`app/`) kennt SW10 bis SW12 noch nicht; die Module, Zeichnungen und Aufgaben sind in `dk` und `exercises` da.
+Das Lerngerüst ist erst bis Serie 5 und wieder ab Serie 10 abgedeckt: LG6 bis LG9 fehlen.
 
-Zu SW7 bis SW9 enthalten die Unterlagen nur die Aufgabenstellungen. Die Lösungen sind eigene Rechnungen
+Zu SW7 bis SW10 und SW12 enthalten die Unterlagen nur die Aufgabenstellungen. Die Lösungen sind eigene Rechnungen
 (in `exercises` als »Lösung eigen« gekennzeichnet) und gegen unabhängige Python-Rechnungen geprüft; Unklares steht als TODO
 in den Docstrings von `rechnen/induktion.py`, `rechnen/zaehlen.py` und `rechnen/zaehlkomplex.py`
 (SW9: Länge n in Aufgabe 8 nicht genannt, darum Parameter; Deutung von »Inklusion« und »Exklusion« nach Seite 3 der Serie).
+Serie 11 enthält handschriftliche Lösungen als Bild; zwei Fehler darin stehen im Docstring von `rechnen/graphen.py`
+(Aufgabe 12: Faktor 0.001 vergessen, Aufgabe 14: »Graph 2« doppelt).
+Nicht abgedeckt, weil sie reine Begründungen oder nicht abgeschriebene Zeichnungen sind: Serie 10 Aufgabe 9, 10, 11 a
+und Lerngerüst 10 (b), Serie 12 Aufgabe 2, 6, 9, 12, 13 und Serie 11 Aufgabe 1 bis 3, 6 bis 8, 10 sowie Lerngerüst 11 (b).
