@@ -106,6 +106,7 @@ for w, soll in SOLL.items():
             ok("Lösung eigen" in ex.aufgabe(k).source or "Beispiel im Text" in ex.aufgabe(k).source, f"{k}: Lösung eigen fehlt")
     ok(set(soll) <= set(wochen[w]))
 ok({"SW11.4", "SW11.5", "SW11.9a", "SW11.9d", "SW11.11", "SW11.12", "SW11.13", "SW11.14", "LG10.a", "LG10.c", "LG10.d", "LG10.e", "LG11.a", "LG11.c",
+    "LG6.a", "LG6.b1", "LG6.b4", "LG6.b5", "LG8.b1", "LG8.c", "LG8.e1", "LG8.e2", "LG9.a1", "LG9.a2", "LG9.g", "LG9.h",
     "SW12.B1", "LG12.a", "LG12.b", "LG12.c", "LG12.d", "LG12.e", "LG12.f", "LG12.g"} <= set(ex.EXERCISES))
 for pref in ("LG1.a1", "LG1.b1", "LG1.c1", "LG1.d", "LG1.e", "LG1.f", "LG2.a", "LG2.b", "LG2.c1", "LG2.d1", "LG2.e1", "LG3.a", "LG3.b1", "LG3.c1",
              "LG4.a1", "LG4.b", "LG4.c", "LG4.d", "LG5.a", "LG5.b1"):

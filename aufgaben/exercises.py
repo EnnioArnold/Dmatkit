@@ -2383,6 +2383,72 @@ _ex("SW9.B3", "Erzeugende Funktion: x₁ + x₂ + x₃ = 11", "Wie viele Lösung
 
 
 # ==========================================================================
+# Lerngerüst zu den Serien 6, 8 und 9 (Nachtrag: die rechnerischen Teile; Beweise und Zeichenaufgaben mit Text fehlen noch)
+# ==========================================================================
+# Nicht abgedeckt: LG6 (a nur der Baum), LG7 (alle Induktionsbeweise), LG8 (a, b zweiter Teil, d, e dritter und vierter Teil), LG9 (b bis f, i).
+_ex("LG6.a", "mergeSort-Rekursionsbaum für [9, 5, 7, 1, 4, 5, 11, 0]", "Zeichnen Sie den Ablauf des mergeSort-Algorithmus in einem Rekursionsbaum für A = [9, 5, 7, 1, 4, 5, 11, 0].",
+    lambda: rk.recursion_tree("mergeSort", [9, 5, 7, 1, 4, 5, 11, 0]),
+    [E("Ergebnis sortiert", lambda r: r.value, sorted([9, 5, 7, 1, 4, 5, 11, 0]), "Python sorted()"),
+     E("4 Ebenen", lambda r: r.height, 4, "8 = 2³ Elemente: dreimal halbieren, also Ebenen 0 bis 3")],
+    "Halbieren bis zu Listen der Länge 1, dann zusammenführen.", source="Lerngerüst Serie 6 (a); Lösung eigen")
+for _k, (_a, _b, _kk, _th) in {"b1": (5, 2, 2, "Θ(n^(log_2 5))"), "b2": (8, 2, 3, "Θ(n³ log n)"), "b3": (7, 3, 2, "Θ(n²)")}.items():
+    _ex(f"LG6.{_k}", f"T(n) = {_a}·T(n/{_b}) + n{'²³'[_kk - 2]}", f"Bestimmen Sie eine Big-Θ-Abschätzung für T(n) = {_a}·T(n/{_b}) + n{'²³'[_kk - 2]}, T(1) = 1.",
+        (lambda a=_a, b=_b, kk=_kk: rk.master_theorem(a, b, kk)),
+        [E(_th, lambda r: r.theta, _th, "Satz auf Seite 7 der Serie 6"),
+         E("T(b^j) stimmt mit der Rekursion überein", lambda r, a=_a, b=_b, kk=_kk: all(int(v) == _t_dc(a, b, kk, m) for m, v in r.values.items()), True, "unabhängig: Python-Rekursion")],
+        "Vergleiche bᵏ mit a: kleiner, gleich oder grösser.", source=f"Lerngerüst Serie 6 ({_k[0]}); Lösung eigen")
+
+
+def _t_lin(coeffs, f, init, n):
+    t = dict(init)
+    for i in range(max(init) + 1, n + 1):
+        t[i] = sum(c * t[i - 1 - j] for j, c in enumerate(coeffs)) + f(i)
+    return t[n]
+
+
+_ex("LG6.b4", "T(n) = 5T(n−1) − 6T(n−2) + 4n, T(0) = 9, T(1) = 36", "Bestimmen Sie eine Big-Θ-Abschätzung für T(n) = 5T(n−1) − 6T(n−2) + 4n mit T(0) = 9, T(1) = 36.",
+    lambda: rk.solve_recurrence([5, -6], "4*n", {0: 9, 1: 36}),
+    [E("T(0..12) stimmt mit der Rekursion überein", lambda r: [r.at(n) for n in range(13)], [_t_lin([5, -6], lambda i: 4 * i, {0: 9, 1: 36}, n) for n in range(13)], "unabhängig: Python-Rekursion"),
+     E("T(n) = 23·3ⁿ − 21·2ⁿ + 2n + 7, also Θ(3ⁿ)", lambda r: all(r.at(n) == 23 * 3 ** n - 21 * 2 ** n + 2 * n + 7 for n in range(13)), True, "von Hand: Ansatz a·2ⁿ + b·3ⁿ + c·n + d")],
+    "Homogener Teil: x² = 5x − 6, Nullstellen 2 und 3; dazu ein Ansatz c·n + d für 4n.", source="Lerngerüst Serie 6 (b); Lösung eigen")
+_ex("LG6.b5", "T(n) = 4T(n−1) + 3n, T(0) = 5", "Bestimmen Sie eine Big-Θ-Abschätzung für T(n) = 4T(n−1) + 3n mit T(0) = 5.",
+    lambda: rk.solve_recurrence([4], "3*n", {0: 5}),
+    [E("T(0..12) stimmt mit der Rekursion überein", lambda r: [r.at(n) for n in range(13)], [_t_lin([4], lambda i: 3 * i, {0: 5}, n) for n in range(13)], "unabhängig: Python-Rekursion"),
+     E("T(n) = (19·4ⁿ − 3n − 4)/3, also Θ(4ⁿ)", lambda r: all(3 * r.at(n) == 19 * 4 ** n - 3 * n - 4 for n in range(13)), True, "von Hand: Ansatz a·4ⁿ + c·n + d")],
+    "Homogener Teil 4ⁿ, dazu ein Ansatz c·n + d.", source="Lerngerüst Serie 6 (b); Lösung eigen")
+_ex("LG8.b1", "Jasskarten: 36 Karten auf vier Spieler", "36 Jasskarten werden auf vier Spieler verteilt, so dass jeder gleich viele Karten erhält. Wie viele Verteilungen gibt es?",
+    lambda: zl.count_permutations(repeats=[9, 9, 9, 9]),
+    [E("36!/(9!)⁴", lambda r: r.count, math.factorial(36) // math.factorial(9) ** 4, "Python math.factorial")],
+    "Wörter aus je neun S₁, S₂, S₃, S₄ (Spieler je Karte): Permutationen mit Wiederholungen.", source="Lerngerüst Serie 8 (b); Lösung eigen")
+_ex("LG8.c", "Dominosteine mit Zahlen von 0 bis 9", "Wie viele verschiedene Dominosteine gibt es, wenn auf einem Stein zwei Zahlen von 0 bis 9 stehen und die beiden Zahlen gleich sein dürfen?",
+    lambda: zl.count_combinations(10, 2, repetition=True),
+    [E("55", lambda r: r.count, len({tuple(sorted(p)) for p in itertools.product(range(10), repeat=2)}), "Brute Force: ungeordnete Paare")],
+    "Kombinationen mit Wiederholungen: C(10 + 2 − 1, 2).", source="Lerngerüst Serie 8 (c); Lösung eigen")
+_ex("LG8.e1", "10 Dateien auf 5 Clients: genau ein Client je Datei", "Ein Server verteilt 10 verschiedene Dateien an 5 Clients. Wie viele Verteilungen gibt es, wenn jede Datei auf genau einem Client gespeichert wird?",
+    lambda: zl.count_variations(5, 10, repetition=True),
+    [E("5¹⁰", lambda r: r.count, 5 ** 10, "Python 5**10")], "Jede Datei hat 5 Clients zur Wahl: Produktregel.", source="Lerngerüst Serie 8 (e); Lösung eigen")
+_ex("LG8.e2", "10 Dateien auf 5 Clients: genau zwei Clients je Datei", "… wenn jede Datei auf genau zwei Clients gespeichert wird?",
+    lambda: zl.count_variations(zl.count_combinations(5, 2).count, 10, repetition=True),
+    [E("C(5, 2)¹⁰", lambda r: r.count, math.comb(5, 2) ** 10, "Python math.comb")], "Je Datei ein Zweierpaar aus 5 Clients wählen (10 Möglichkeiten), zehnmal: Produktregel.", source="Lerngerüst Serie 8 (e); Lösung eigen")
+_ex("LG9.a1", "10 Dateien auf 5 Clients: mindestens ein Client ohne Datei", "Ein Server verteilt 10 verschiedene Dateien an 5 Clients (jede Datei an genau einen). Wie viele Verteilungen gibt es, bei denen mindestens ein Client keine Datei hat?",
+    lambda: zl.complement_rule(5 ** 10, zl.count_surjections(10, 5).count),
+    [E("5¹⁰ − Surjektionen", lambda r: r.count, 5 ** 10 - sum((-1) ** j * math.comb(5, j) * (5 - j) ** 10 for j in range(6)), "Siebformel, unabhängig ausgerechnet")],
+    "Komplement: alle Verteilungen minus die, bei denen jeder Client mindestens eine Datei hat.", source="Lerngerüst Serie 9 (a); Lösung eigen")
+_ex("LG9.a2", "10 Dateien auf 5 Clients: alle Clients mit mindestens einer Datei", "… bei denen auf allen Clients mindestens eine Datei gespeichert ist?",
+    lambda: zl.count_surjections(10, 5),
+    [E("5 103 000", lambda r: r.count, sum((-1) ** j * math.comb(5, j) * (5 - j) ** 10 for j in range(6)), "Siebformel, unabhängig ausgerechnet")],
+    "Inklusion und Exklusion über die leeren Clients.", source="Lerngerüst Serie 9 (a); Lösung eigen")
+_ex("LG9.g", "33 Register: höchstens fünf Einer-, mindestens zwei Viererblöcke", "33 Register sollen mit Blöcken aus einem, zwei oder vier Registern alloziert werden, mit höchstens fünf Einerblöcken und mindestens zwei Viererblöcken. Wie viele Möglichkeiten gibt es?",
+    lambda: zk.gf_count([list(range(0, 6)), list(range(0, 34, 2)), list(range(8, 34, 4))], 33),
+    [E("Koeffizient bei x³³", lambda r: r.count, sum(1 for a in range(6) for b in range(17) for c in range(2, 9) if a + 2 * b + 4 * c == 33), "Brute Force über (a, b, c)")],
+    "Faktoren: Einerblöcke 1·a mit a ≤ 5, Zweier 2·b, Viererblöcke 4·c mit c ≥ 2; Koeffizient bei x³³.", source="Lerngerüst Serie 9 (g); Lösung eigen")
+_ex("LG9.h", "20 Ressourcen auf 8 Prozesse, je 1 bis 4", "20 Ressourcen werden unter 8 Prozessen aufgeteilt, jeder Prozess erhält mindestens eine und höchstens 4. Wie viele Verteilungen gibt es (nur die Anzahl je Prozess zählt)?",
+    lambda: zk.gf_count([[1, 2, 3, 4]] * 8, 20),
+    [E("Koeffizient bei x²⁰", lambda r: r.count, sum(1 for t in itertools.product(range(1, 5), repeat=8) if sum(t) == 20), "Brute Force über alle 4⁸ Tupel")],
+    "(x + x² + x³ + x⁴)⁸, Koeffizient bei x²⁰.", source="Lerngerüst Serie 9 (h); Lösung eigen")
+
+
+# ==========================================================================
 # Serie 10 — Relationen
 # ==========================================================================
 # Die Serie 10 enthält nur Aufgabenstellungen; die Lösungen sind eigene Rechnungen, geprüft gegen unabhängige Python-Definitionen.

@@ -183,7 +183,7 @@ python3 tests/tests_algorithmen.py    # algorithmen, rekursion, induktion, zaehl
 ## Noch nicht enthalten
 
 Das Fenster (`app/`) kennt SW10 bis SW12 noch nicht; die Module, Zeichnungen und Aufgaben sind in `dk` und `exercises` da.
-Das Lerngerüst ist erst bis Serie 5 und wieder ab Serie 10 abgedeckt: LG6 bis LG9 fehlen.
+Das Lerngerüst ist ab Serie 6 bis 9 nur teilweise abgedeckt (LG6 a, b; LG8 b, c, e; LG9 a, g, h): die Induktionsbeweise (LG7) und die übrigen Teile fehlen.
 
 Zu SW7 bis SW10 und SW12 enthalten die Unterlagen nur die Aufgabenstellungen. Die Lösungen sind eigene Rechnungen
 (in `exercises` als »Lösung eigen« gekennzeichnet) und gegen unabhängige Python-Rechnungen geprüft; Unklares steht als TODO
