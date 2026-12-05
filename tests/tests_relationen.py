@@ -230,6 +230,12 @@ for _ in range(30):
     ok(o.minimal and o.maximal)
     ok(all(not any(c < m for c in base) for m in o.minimal))
 
+# Grundmenge eines Ergebnisobjekts bleibt erhalten (auch Elemente ohne Paar)
+lst = [(1,), (2,), (1, 2), (2, 2)]
+rr = make_relation(lambda a, b: max(a) < min(b), lst)
+eq(sorted(hasse_diagram(rr).minimal), [(1,), (1, 2)], "isolierte Elemente zählen als minimal")
+eq(sorted(equivalence_classes(make_relation("gleich", [1, 2, 3])).classes, key=min), [frozenset({1}), frozenset({2}), frozenset({3})])
+
 # Lerngerüst 10 (d): Bytes
 byt = list(range(256))
 byt_rel = {"gerade Summe": lambda a, b: (bin(a).count("1") + bin(b).count("1")) % 2 == 0,

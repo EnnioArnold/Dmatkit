@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Die Aufgaben der Übungsserien 1 bis 9 (DMATH-ALGO) — als Daten, mit Selbstkontrolle.
+Die Aufgaben der Übungsserien 1 bis 12 (DMATH-ALGO) — als Daten, mit Selbstkontrolle.
 
 Jede Aufgabe ist ein Datensatz
 
@@ -348,10 +348,10 @@ def _woche(week) -> int | None:
     else:
         m = re.fullmatch(r"\s*(?:SW|LG|S)?\s*(\d+)\s*", str(week), flags=re.I)
         if not m:
-            raise KeyError(f"Unbekannte Woche {week!r}. Gemeint ist eine Zahl von 1 bis 9 oder »SW3«.")
+            raise KeyError(f"Unbekannte Woche {week!r}. Gemeint ist eine Zahl von 1 bis 12 oder »SW3«.")
         w = int(m.group(1))
     if w not in {e.week for e in EXERCISES.values()}:
-        raise KeyError(f"Für Woche {week!r} gibt es keine Aufgaben. Vorhanden sind Wochen 1 bis 9.")
+        raise KeyError(f"Für Woche {week!r} gibt es keine Aufgaben. Vorhanden sind Wochen 1 bis 12.")
     return w
 
 
@@ -383,7 +383,7 @@ def _schluessel(id: str) -> str:
     nah = difflib.get_close_matches(low, list(_LOWER), n=4, cutoff=0.6)
     if nah:
         raise KeyError(f"Unbekannte Aufgabe {id!r}. Gemeint: {', '.join(_LOWER[n] for n in nah)}")
-    raise KeyError(f"Unbekannte Aufgabe {id!r}. `liste()` zeigt alle Schlüssel (Woche: SW1 bis SW9).")
+    raise KeyError(f"Unbekannte Aufgabe {id!r}. `liste()` zeigt alle Schlüssel (Woche: SW1 bis SW12).")
 
 
 def aufgabe(id: str) -> Exercise:
@@ -2380,6 +2380,391 @@ _ex("SW9.B3", "Erzeugende Funktion: x₁ + x₂ + x₃ = 11", "Wie viele Lösung
     [E("4 Lösungen (Koeffizient 4 bei x¹¹)", _cnt, 4, "Serie 9, Frage 3 (Beispiel im Text)"),
      E("x⁹ + 3x¹⁰ + 4x¹¹ + 3x¹² + x¹³", lambda r: dict(sorted(r.poly.items())), {9: 1, 10: 3, 11: 4, 12: 3, 13: 1}, "Serie 9, Seite 12")],
     "Produkt (x² + x³ + x⁴)(x³ + x⁴)(x⁴ + x⁵) ausmultiplizieren.", source="Serie 9, Frage 3 (Beispiel im Text)")
+
+
+# ==========================================================================
+# Serie 10 — Relationen
+# ==========================================================================
+# Die Serie 10 enthält nur Aufgabenstellungen; die Lösungen sind eigene Rechnungen, geprüft gegen unabhängige Python-Definitionen.
+# Nicht abgedeckt (reine Begründungen über Personen/Webseiten ohne Rechenanteil): Aufgabe 9, 10, 11 a, Lerngerüst 10 (b).
+from ..rechnen import relationen as rl
+
+
+class _Teile(Result):
+    """Mehrere Teilaufgaben in einem Ergebnis: ``teile`` (Name -> Ergebnis), die Rechenwege werden hintereinander gestellt."""
+
+    def __init__(self, title, teile):
+        super().__init__()
+        import dataclasses
+        self.title, self.teile = title, dict(teile)
+        self.summary = ", ".join(self.teile)
+        for name, r in self.teile.items():
+            self.steps += [dataclasses.replace(s, title=f"{name}: {s.title}") for s in r.steps]
+        self.highlights = [(n, r.summary) for n, r in self.teile.items() if r.summary]
+
+
+def _eig(r, xs):
+    """Eigenschaften nach Definition 4 bis 6, unabhängig vom Modul."""
+    r = set(r)
+    d = {"reflexiv": all((x, x) in r for x in xs), "irreflexiv": all((x, x) not in r for x in xs),
+         "symmetrisch": all((y, x) in r for x, y in r), "antisymmetrisch": all(not ((y, x) in r and x != y) for x, y in r),
+         "asymmetrisch": all((y, x) not in r for x, y in r), "transitiv": all((x, w) in r for x, y in r for z, w in r if y == z)}
+    return {k for k, v in d.items() if v}
+
+
+def _verk(r, s):
+    return {(x, z) for x, y in r for y2, z in s if y == y2}
+
+
+def _warshall(r, xs):
+    m = set(r)
+    for k in xs:
+        for i in xs:
+            for j in xs:
+                if (i, k) in m and (k, j) in m:
+                    m.add((i, j))
+    return m
+
+
+_A4 = [1, 2, 3, 4]
+_F4 = {"kleiner": lambda x, y: x < y, "kleinergleich": lambda x, y: x <= y, "istTeilerVon": lambda x, y: y % x == 0, "gleich": lambda x, y: x == y}
+_ex("SW10.1", "Komplement und Umkehr von kleiner, kleinergleich, istTeilerVon", "Was ist die Komplementärrelation und Umkehrrelation von kleiner, kleinergleich und istTeilerVon ⊂ {1, 2, 3, 4}²?",
+    lambda: _Teile("Komplement und Umkehr", [(f"{n} {t}", f(rl.make_relation(n, _A4)) if t == "Umkehr" else f(rl.make_relation(n, _A4), _A4))
+                                             for n in ("kleiner", "kleinergleich", "istTeilerVon")
+                                             for t, f in (("Komplement", rl.relation_complement), ("Umkehr", rl.relation_inverse))]),
+    [E(f"{n}: {t}", lambda r, n=n, t=t: set(r.teile[f"{n} {t}"].relation),
+       ({(x, y) for x in _A4 for y in _A4} - {(x, y) for x in _A4 for y in _A4 if _F4[n](x, y)}) if t == "Komplement" else {(y, x) for x in _A4 for y in _A4 if _F4[n](x, y)},
+       "Definition 2, mengenweise gerechnet") for n in ("kleiner", "kleinergleich", "istTeilerVon") for t in ("Komplement", "Umkehr")],
+    "Komplement: alle Paare aus A × B, die nicht in R sind. Umkehr: bei jedem Paar x und y vertauschen.", source="Serie 10, Aufgabe 1; Lösung eigen")
+_R2 = {(1, 2), (1, 4), (2, 4), (2, 5), (3, 3), (3, 4), (5, 2), (5, 5)}
+_SR2 = {(1, 1), (2, 1), (2, 2), (2, 3), (2, 4), (2, 5), (3, 2), (4, 1), (4, 5), (5, 5)}
+_ex("SW10.2", "Verkettungen R ∘ S und S ∘ R", "Bestimmen Sie die Verkettungen R ∘ S und S ∘ R von R = {[1, 2], [1, 4], [2, 4], [2, 5], [3, 3], [3, 4], [5, 2], [5, 5]} und S = {[1, 1], [2, 1], [2, 2], [2, 3], [2, 4], [2, 5], [3, 2], [4, 1], [4, 5], [5, 5]}.",
+    lambda: _Teile("Verkettungen", [("R ∘ S", rl.relation_compose(_R2, _SR2)), ("S ∘ R", rl.relation_compose(_SR2, _R2))]),
+    [E("R ∘ S", lambda r: set(r.teile["R ∘ S"].relation), _verk(_R2, _SR2), "Definition 3: erst R, dann S"),
+     E("S ∘ R", lambda r: set(r.teile["S ∘ R"].relation), _verk(_SR2, _R2), "Definition 3"),
+     E("nicht kommutativ", lambda r: r.teile["R ∘ S"].relation != r.teile["S ∘ R"].relation, True, "Vergleich der beiden Mengen")],
+    "[x, z] ∈ R ∘ S, wenn es ein y mit [x, y] ∈ R und [y, z] ∈ S gibt. Die Reihenfolge der Verkettung ist erst R, dann S.", source="Serie 10, Aufgabe 2; Lösung eigen")
+_SEN = {("Idaho", "Dirk Kempthorne"), ("Idaho", "Larry Craig"), ("Illinois", "Paul Simon"), ("Illinois", "Carol Moseley Braun"),
+        ("Indiana", "Richard Lugar"), ("Indiana", "Dan Coats"), ("Iowa", "Tom Harkin"), ("Iowa", "Chuck Grassley")}
+_PAR = {("Dan Coats", "Republican"), ("Larry Craig", "Republican"), ("Chuck Grassley", "Republican"), ("Tom Harkin", "Democratic"),
+        ("Dirk Kempthorne", "Republican"), ("Richard Lugar", "Republican"), ("Carol Moseley Braun", "Democratic"), ("Paul Simon", "Democratic")}
+_ex("SW10.3", "IStatesSenators ∘ SenatorsParties", "Bestimmen Sie für die Relationen IStatesSenators und SenatorsParties die Verkettung IStatesSenators ∘ SenatorsParties.",
+    lambda: rl.relation_compose(_SEN, _PAR),
+    [E("Staaten und Parteien", lambda r: set(r.relation), {("Idaho", "Republican"), ("Illinois", "Democratic"), ("Indiana", "Republican"), ("Iowa", "Republican"), ("Iowa", "Democratic")},
+       "von Hand: Iowa hat je einen Senator beider Parteien")],
+    "Für jeden Staat die Parteien seiner Senatoren sammeln (Join über den Senatoren).", source="Serie 10, Aufgabe 3; Lösung eigen")
+_TAGE = {1: 31, 2: 28, 3: 31, 4: 30, 5: 31, 6: 30, 7: 31, 8: 31, 9: 30, 10: 31, 11: 30, 12: 31}
+_MT = {(m, t) for m, t in _TAGE.items()} | {(2, 29)}
+_ex("SW10.4a", "MonatTage ∘ MonatTage⁻¹", "Sei MonatTage die Relation zu P(x, y): »Der Monat x hat y Tage.« Bestimmen Sie MonatTage ∘ MonatTage⁻¹.",
+    lambda: rl.relation_compose(_MT, rl.relation_inverse(_MT)),
+    [E("Monate mit gemeinsamer Tageszahl", lambda r: set(r.relation), {(a, b) for a in _TAGE for b in _TAGE if _TAGE[a] == _TAGE[b]} | {(2, 2)}, "Definition 3, Mengenrechnung"),
+     E("Äquivalenz", lambda r: rl.relation_properties(r, list(range(1, 13))).kind, "Äquivalenz", "Aufgabe 14")],
+    "Die Monate 1 bis 12 für die Namen nehmen; [a, b] gilt, wenn a und b eine gemeinsame Tageszahl haben.", source="Serie 10, Aufgabe 4 a; Lösung eigen")
+_ex("SW10.4b", "MonatTage⁻¹ ∘ MonatTage", "… MonatTage⁻¹ ∘ MonatTage.",
+    lambda: rl.relation_compose(rl.relation_inverse(_MT), _MT),
+    [E("Tageszahlen mit gemeinsamem Monat", lambda r: set(r.relation), {(28, 28), (28, 29), (29, 28), (29, 29), (30, 30), (31, 31)}, "von Hand: nur der Februar hat zwei Tageszahlen")],
+    "[28, 29] kommt über den Februar zustande, sonst hat jeder Monat nur eine Tageszahl.", source="Serie 10, Aufgabe 4 b; Lösung eigen")
+_ex("SW10.5", "Eigenschaften von gleich, kleiner, kleinergleich, istTeilerVon", "Welche Eigenschaften haben die Relationen gleich, kleiner, kleinergleich und istTeilerVon (hier auf {1, 2, 3, 4})?",
+    lambda: _Teile("Eigenschaften", [(n, rl.relation_properties(rl.make_relation(n, _A4), _A4)) for n in ("gleich", "kleiner", "kleinergleich", "istTeilerVon")]),
+    [E(n, lambda r, n=n: set(r.teile[n].properties), _eig({(x, y) for x in _A4 for y in _A4 if _F4[n](x, y)}, _A4), "Definition 4 bis 6, nach Definition gerechnet")
+     for n in ("gleich", "kleiner", "kleinergleich", "istTeilerVon")]
+    + [E("Art", lambda r: [r.teile[n].kind for n in ("gleich", "kleiner", "kleinergleich", "istTeilerVon")], ["Äquivalenz", "strikte Totalordnung", "Totalordnung", "Teilordnung"], "Definitionen 7 und 8")],
+    "Je Eigenschaft die Definition prüfen; reflexiv, symmetrisch und transitiv zusammen ergeben eine Äquivalenz.", source="Serie 10, Aufgabe 5; Lösung eigen")
+_ex("SW10.6", "Alle Relationen R ⊂ {1, 2}²", "Bestimmen Sie alle Relationen R ⊂ {1, 2}² und geben Sie ihre Eigenschaften an.",
+    lambda: rl.all_relations([1, 2]),
+    [E("16 Relationen", lambda r: len(r.rows), 16, "2^(2²)"),
+     E("Eigenschaften jeder Zeile", lambda r: all(set(p) == _eig(rel, [1, 2]) for rel, p, _ in r.rows), True, "nach Definition gerechnet")],
+    "Jedes der 4 Paare ist drin oder nicht: 2⁴ Möglichkeiten.", source="Serie 10, Aufgabe 6; Lösung eigen")
+_A7 = {"a": {(2, 2), (2, 3), (2, 4), (3, 2), (3, 3), (3, 4)}, "b": {(2, 4), (4, 2)}, "c": {(1, 1), (1, 2), (2, 1), (2, 2), (3, 3), (4, 4)},
+       "d": {(1, 2), (2, 3), (3, 4)}, "e": {(1, 3), (1, 4), (2, 3), (2, 4), (3, 1), (3, 4)}, "f": {(1, 1), (2, 2), (3, 3), (4, 4)},
+       "g": {(1, 3), (2, 4), (3, 3), (4, 1)}, "h": {(1, 1), (2, 2), (3, 1), (4, 2)}, "i": {(1, 1), (2, 1), (3, 1), (4, 1), (1, 2), (1, 3), (1, 4)},
+       "j": {(1, 2), (2, 3), (3, 4), (4, 1)}}
+for _k, _v in _A7.items():
+    _ex(f"SW10.7{_k}", f"Eigenschaften von R ({_k})", f"Welche Eigenschaften hat R = {rl.make_relation(_v, _A4).text} ⊂ {{1, 2, 3, 4}}²?",
+        (lambda v=_v: rl.relation_properties(v, _A4)),
+        [E("Eigenschaften", lambda r: set(r.properties), _eig(_v, _A4), "Definition 4 bis 6, nach Definition gerechnet")],
+        "Reflexiv und irreflexiv zuerst an der Diagonale prüfen; transitiv: jedes [x, y], [y, z] braucht [x, z].", source=f"Serie 10, Aufgabe 7 {_k}; Lösung eigen")
+_ex("SW10.8", "Anzahl der Relationen R ⊂ {1, 2, 3}²", "Wie viele verschiedene Relationen R ⊂ {1, 2, 3}² gibt es?",
+    lambda: _Teile("Anzahl", [("|P(A²)|", rl.all_relations([1, 2, 3]))]),
+    [E("2⁹ = 512", lambda r: len(r.teile["|P(A²)|"].rows), 512, "9 Paare, je drin oder nicht")], "A² hat 9 Paare; jede Teilmenge ist eine Relation.", source="Serie 10, Aufgabe 8; Lösung eigen")
+_C8 = {"a": (["reflexiv", "transitiv"], ["symmetrisch"]), "b": (["reflexiv", "symmetrisch"], ["transitiv"]), "c": (["transitiv", "symmetrisch"], ["reflexiv"]),
+       "d": (["reflexiv"], ["symmetrisch", "transitiv"]), "e": (["symmetrisch"], ["reflexiv", "transitiv"]), "f": (["transitiv"], ["reflexiv", "symmetrisch"]),
+       "g": ([], ["reflexiv", "symmetrisch", "transitiv"])}
+for _k, (_m, _n) in _C8.items():
+    _ex(f"SW10.8{_k}", f"Relation auf {{1, 2, 3}} mit {', '.join(_m) or 'keiner Eigenschaft'}" + (f", nicht {', '.join(_n)}" if _m else ""),
+        f"Finden Sie eine Relation R ⊂ {{1, 2, 3}}², die {'zwar ' + ' und '.join(_m) + ' aber ' if _m else ''}{'nicht ' if len(_n) == 1 else 'weder '}{(' noch ' if len(_n) > 1 else '').join(_n)} ist.",
+        (lambda m=_m, n=_n: rl.find_relation([1, 2, 3], m, n)),
+        [E("hat die verlangten Eigenschaften", lambda r, m=_m: set(m) <= _eig(r.relation, [1, 2, 3]), True, "nach Definition gerechnet"),
+         E("hat die verbotenen nicht", lambda r, n=_n: not (set(n) & _eig(r.relation, [1, 2, 3])), True, "nach Definition gerechnet")],
+        "Mit möglichst wenigen Paaren probieren; die leere Relation ist transitiv und symmetrisch.", source=f"Serie 10, Aufgabe 8 {_k}; Lösung eigen")
+
+
+_V11 = {(x, x) for x in (1, 2, 3, 4)} | {(1, 2), (2, 1), (3, 4), (4, 3)}
+
+
+def _vertrauen_gegenbeispiel():
+    """Aufgabe 11 b: reflexiv und transitiv, jedes x hat ein y != x mit y R x, aber nicht alle vertrauen sich."""
+    res = rl.relation_properties(_V11, [1, 2, 3, 4])
+    res.title = "Aufgabe 11 b: Gegenbeispiel zur Vertrauensrelation"
+    res.steps.append(Step("Gegenbeispiel", "A = {1, 2, 3, 4}; die Gruppen {1, 2} und {3, 4} vertrauen sich gegenseitig. R ist reflexiv und transitiv, jede Organisation hat eine andere, die ihr vertraut, "
+                          "aber [1, 3] ist nicht in R: nicht alle vertrauen sich.", items=[("R", rl.make_relation(_V11, [1, 2, 3, 4]).text), ("[1, 3] in R", False)], rule="Gegenbeispiel"))
+    return res
+
+
+_ex("SW10.11b", "Web of Trust: Gegenbeispiel", "Jede Organisation x ∈ A hat eine Organisation y ∈ A \\ {x}, die ihr vertraut (R reflexiv und transitiv). Vertrauen sich dann alle gegenseitig? Begründen Sie oder geben Sie ein Gegenbeispiel an.",
+    _vertrauen_gegenbeispiel,
+    [E("reflexiv und transitiv", lambda r: {"reflexiv", "transitiv"} <= set(r.properties), True, "Voraussetzung der Aufgabe"),
+     E("jedes x hat ein y ≠ x mit y R x", lambda r: all(any(y != x and (y, x) in _V11 for y in (1, 2, 3, 4)) for x in (1, 2, 3, 4)), True, "Voraussetzung der Aufgabe"),
+     E("nicht alle vertrauen sich", lambda r: (1, 3) not in _V11, True, "[1, 3] fehlt")],
+    "Zwei getrennte Zweiergruppen genügen.", kind="optional", source="Serie 10, Aufgabe 11 b (optional); Lösung eigen")
+_CB = {("a", "d"), ("b", "a"), ("b", "c"), ("c", "a"), ("c", "d"), ("d", "c")}
+_ex("SW10.B1", "Hüllen von R = {[a, d], [b, a], [b, c], [c, a], [c, d], [d, c]}", "Bestimmen Sie die reflexive, symmetrische und transitive Hülle.",
+    lambda: rl.relation_closures(_CB),
+    [E("reflexive Hülle", lambda r: set(r.reflexive.relation), _CB | {(x, x) for x in "abcd"}, "Definition 7"),
+     E("symmetrische Hülle", lambda r: set(r.symmetric.relation), _CB | {(y, x) for x, y in _CB}, "Definition 7"),
+     E("transitive Hülle", lambda r: set(r.transitive.relation), _warshall(_CB, list("abcd")), "Warshall, unabhängig")],
+    "Transitiv: nach jedem neuen Paar wieder alle Paare prüfen.", source="Serie 10, Seite 10 (Beispiel im Text)")
+_ex("SW10.12", "Hüllen der Relationen aus Aufgabe 7", "Bestimmen Sie für die Relationen der Aufgabe 7 je die reflexive, symmetrische und transitive Hülle.",
+    lambda: _Teile("Hüllen", [(k, rl.relation_closures(v, _A4)) for k, v in _A7.items()]),
+    [E(f"7{k}: Hüllen", lambda r, k=k, v=v: (set(r.teile[k].reflexive.relation), set(r.teile[k].symmetric.relation), set(r.teile[k].transitive.relation)),
+       (set(v) | {(x, x) for x in _A4}, set(v) | {(y, x) for x, y in v}, _warshall(v, _A4)), "Definition 7, unabhängig gerechnet") for k, v in _A7.items()],
+    "Reflexiv: Diagonale ergänzen. Symmetrisch: Umkehrpaare ergänzen. Transitiv: wiederholen, bis nichts mehr dazukommt.", source="Serie 10, Aufgabe 12; Lösung eigen")
+_ex("SW10.B2", "Äquivalenzklassen der Kongruenz modulo 3", "Bestimmen Sie die Äquivalenzklassen von x ≡ y genau dann, wenn x − y durch 3 teilbar ist (auf ℤ).",
+    lambda: rl.residue_classes(3),
+    [E("3 Klassen", lambda r: len(r.classes), 3, "Reste 0, 1, 2"),
+     E("Klasse i = Zahlen mit Rest i", lambda r: all(all(x % 3 == i for x in c) for i, c in enumerate(r.classes)), True, "Python %")],
+    "Zwei Zahlen sind äquivalent, wenn sie den gleichen Rest haben.", source="Serie 10, Seite 12 (Beispiel im Text)")
+_ex("SW10.13", "Äquivalenzklassen modulo 12", "x ≡ y genau dann, wenn x − y durch 12 teilbar ist (auf ℤ). Bestimmen Sie alle Äquivalenzklassen.",
+    lambda: rl.residue_classes(12),
+    [E("12 Klassen", lambda r: len(r.classes), 12, "Reste 0 bis 11"),
+     E("Klasse i = Zahlen mit Rest i", lambda r: all(all(x % 12 == i for x in c) for i, c in enumerate(r.classes)), True, "Python %")],
+    "Die Klassen sind die Reste modulo 12.", source="Serie 10, Aufgabe 13; Lösung eigen")
+_ex("SW10.14", "Äquivalenzklassen von MonatTage ∘ MonatTage⁻¹", "MonatTage ∘ MonatTage⁻¹ ist eine Äquivalenzrelation. Was sind die Äquivalenzklassen?",
+    lambda: rl.equivalence_classes(rl.relation_compose(_MT, rl.relation_inverse(_MT)), list(range(1, 13))),
+    [E("Klassen nach Tageszahl", lambda r: sorted(map(sorted, r.classes)), [[1, 3, 5, 7, 8, 10, 12], [2], [4, 6, 9, 11]], "31, 28/29 und 30 Tage")],
+    "Zwei Monate sind äquivalent, wenn sie eine gemeinsame Tageszahl haben.", source="Serie 10, Aufgabe 14; Lösung eigen")
+_ex("SW10.15a", "Hasse-Diagramm: kleiner auf {1, …, 5}", "Zeichne das Hasse-Diagramm der Relation kleiner auf {1, 2, 3, 4, 5}.",
+    lambda: rl.hasse_diagram(rl.make_relation("kleiner", [1, 2, 3, 4, 5])),
+    [E("eine Kette", lambda r: r.edges, [(1, 2), (2, 3), (3, 4), (4, 5)], "von Hand")], "Nur die direkten Nachfolger zeichnen.", source="Serie 10, Aufgabe 15 a; Lösung eigen")
+_ex("SW10.15b", "Hasse-Diagramm: Teilmenge auf P({1, 2, 3, 4})", "Zeichne das Hasse-Diagramm der Relation Teilmenge auf P({1, 2, 3, 4}).",
+    lambda: rl.hasse_diagram(rl.make_relation("Teilmenge", rl.power_set({1, 2, 3, 4}))),
+    [E("Ebenen 1, 4, 6, 4, 1", lambda r: [len(l) for l in r.levels], [1, 4, 6, 4, 1], "Mächtigkeit der Teilmengen: C(4, k)"),
+     E("32 Linien", lambda r: len(r.edges), 4 * 8, "jede Linie fügt ein Element hinzu: 4·2³")],
+    "Je Ebene die Teilmengen gleicher Grösse; Linie, wenn sich genau ein Element unterscheidet.", source="Serie 10, Aufgabe 15 b; Lösung eigen")
+_ex("SW10.15c", "Hasse-Diagramm: istTeilerVon auf {1, 2, 3, 4, 6, 8, 12}", "Zeichne das Hasse-Diagramm der Relation istTeilerVon auf {1, 2, 3, 4, 6, 8, 12}.",
+    lambda: rl.hasse_diagram(rl.make_relation("istTeilerVon", [1, 2, 3, 4, 6, 8, 12])),
+    [E("Linien", lambda r: r.edges, [(1, 2), (1, 3), (2, 4), (2, 6), (3, 6), (4, 8), (4, 12), (6, 12)], "von Hand"),
+     E("maximale Elemente 8 und 12", lambda r: r.maximal, [8, 12], "kein Vielfaches in der Menge")],
+    "Linie von a nach b, wenn a Teiler von b ist und kein c dazwischen liegt.", source="Serie 10, Aufgabe 15 c; Lösung eigen")
+_ex("SW10.15d", "Hasse-Diagramm: alphabetisch auf {a, aba, abb, aab, aa, aaaa}", "Zeichne das Hasse-Diagramm der Relation alphabetisch auf {a, aba, abb, aab, aa, aaaa}.",
+    lambda: rl.hasse_diagram(rl.make_relation("alphabetisch", ["a", "aba", "abb", "aab", "aa", "aaaa"])),
+    [E("Totalordnung: eine Kette", lambda r: [e[0] for e in r.edges] + [r.edges[-1][1]], sorted(["a", "aba", "abb", "aab", "aa", "aaaa"]), "sorted() ordnet lexikografisch")],
+    "Alphabetisch (Lexikon) ordnet je zwei Wörter: es ist eine Kette.", source="Serie 10, Aufgabe 15 d; Lösung eigen")
+_PL = {"TwitterClient": ["JavaScript", "HTML/CSS"], "TwitterServer": ["C++", "Java", "Scala", "Ruby"], "AmazonClient": ["JavaScript", "HTML/CSS"], "AmazonServer": ["C++", "Java", "Perl"]}
+_GL = {"Tom": ["HTML/CSS", "JavaScript", "Java"], "Sam": ["HTML/CSS"], "Ann": ["JavaScript", "Ruby", "Python"], "Eve": ["Ruby", "C++", "Perl"]}
+_PL_R = {(p, l) for p, ls in _PL.items() for l in ls}
+_GL_R = {(p, l) for p, ls in _GL.items() for l in ls}
+_inv = lambda r: {(b, a) for a, b in r}      # noqa: E731
+_ex("LG10.a", "Datenbank: Programmierer, Sprachen, Projekte", "Bestimmen Sie ProgrammerLanguage ∘ ProjectLanguage⁻¹, ProgrammerLanguage ∘ ProgrammerLanguage⁻¹ und ProjectLanguage ∘ ProjectLanguage⁻¹.",
+    lambda: _Teile("Verkettungen", [("Programmer ∘ Project⁻¹", rl.relation_compose(_GL_R, rl.relation_inverse(_PL_R))),
+                                   ("Programmer ∘ Programmer⁻¹", rl.relation_compose(_GL_R, rl.relation_inverse(_GL_R))),
+                                   ("Project ∘ Project⁻¹", rl.relation_compose(_PL_R, rl.relation_inverse(_PL_R)))]),
+    [E("Programmierer–Projekte", lambda r: set(r.teile["Programmer ∘ Project⁻¹"].relation), _verk(_GL_R, _inv(_PL_R)), "Definition 3, Mengenrechnung"),
+     E("Programmierer–Programmierer", lambda r: set(r.teile["Programmer ∘ Programmer⁻¹"].relation), _verk(_GL_R, _inv(_GL_R)), "Definition 3"),
+     E("Projekt–Projekt", lambda r: set(r.teile["Project ∘ Project⁻¹"].relation), _verk(_PL_R, _inv(_PL_R)), "Definition 3")],
+    "Über die gemeinsame Sprache verketten.", source="Lerngerüst Serie 10 (a); Lösung eigen")
+_C10 = [{("a", "b"), ("b", "c"), ("b", "d"), ("c", "a")}, {("a", "a"), ("a", "c"), ("b", "a"), ("b", "c"), ("b", "d"), ("c", "b"), ("c", "d"), ("d", "a")},
+        {("a", "a"), ("a", "b"), ("a", "d"), ("b", "b"), ("b", "a"), ("c", "d"), ("d", "d")}, {("a", "a"), ("a", "b"), ("b", "a"), ("b", "b")},
+        {("a", "a"), ("b", "b"), ("c", "c"), ("d", "d")}, {("a", "a"), ("a", "c"), ("c", "a"), ("c", "c"), ("c", "d"), ("d", "c"), ("d", "d")},
+        {("a", "a"), ("b", "b"), ("b", "c"), ("c", "b"), ("c", "c"), ("d", "d")}, {("a", "a"), ("b", "b"), ("b", "d"), ("c", "c"), ("c", "d"), ("d", "b"), ("d", "c"), ("d", "d")},
+        {("a", "a"), ("a", "b"), ("a", "c"), ("b", "a"), ("b", "b"), ("b", "c"), ("c", "a"), ("c", "c"), ("d", "d")}]
+_ex("LG10.c", "Eigenschaften und Hüllen von neun Relationen auf {a, b, c, d}", "Welche Eigenschaften haben die neun Relationen R auf {a, b, c, d}? Bestimmen Sie auch die reflexive, symmetrische und transitive Hülle.",
+    lambda: _Teile("Relationen", [(f"R{i + 1}", rl.relation_closures(r, list("abcd"))) for i, r in enumerate(_C10)]),
+    [E(f"R{i + 1}: Hüllen", lambda r, i=i, v=v: (set(r.teile[f"R{i + 1}"].reflexive.relation), set(r.teile[f"R{i + 1}"].symmetric.relation), set(r.teile[f"R{i + 1}"].transitive.relation)),
+       (set(v) | {(x, x) for x in "abcd"}, set(v) | {(y, x) for x, y in v}, _warshall(v, list("abcd"))), "Definition 7, unabhängig") for i, v in enumerate(_C10)]
+    + [E(f"R{i + 1}: Eigenschaften", lambda r, i=i, v=v: set(rl.relation_properties(v, list("abcd")).properties), _eig(v, "abcd"), "nach Definition gerechnet") for i, v in enumerate(_C10)],
+    "Je Relation die sechs Eigenschaften prüfen, dann die Hüllen wie in Aufgabe 12.", source="Lerngerüst Serie 10 (c); Lösung eigen")
+_BYT = list(range(256))
+_ex("LG10.d", "Relationen auf Bytes: Äquivalenzklassen", "Sind a R b ⟺ »Summe der 1-Bits in a und b ist durch 2 teilbar«, »die drei ersten Bits sind identisch« und »Bits an erster und letzter Stelle sind gleich« Äquivalenzen auf den Datenworten der Länge 1 Byte? Bestimmen Sie die Klassen.",
+    lambda: _Teile("Bytes", [("gerade Summe", rl.equivalence_classes(rl.make_relation(lambda a, b: (bin(a).count("1") + bin(b).count("1")) % 2 == 0, _BYT), _BYT)),
+                             ("drei erste Bits", rl.equivalence_classes(rl.make_relation(lambda a, b: a >> 5 == b >> 5, _BYT), _BYT)),
+                             ("erstes und letztes Bit", rl.equivalence_classes(rl.make_relation(lambda a, b: (a >> 7, a & 1) == (b >> 7, b & 1), _BYT), _BYT))]),
+    [E("Klassen: 2, 8, 4", lambda r: [len(r.teile[k].classes) for k in r.teile], [2, 8, 4], "gerade Anzahl 1-Bits / 2³ Anfänge / 2² Randbits")],
+    "Die vierte Relation (»gleiche Anfangssequenz«) ist nicht eindeutig gestellt und fehlt hier.", source="Lerngerüst Serie 10 (d), ohne die vierte Relation; Lösung eigen")
+_L15 = [(1,), (2,), (3,), (4,), (1, 2), (1, 3), (1, 4), (2, 3), (2, 4), (3, 4), (1, 2, 3), (1, 2, 4), (1, 3, 4), (2, 3, 4), (1, 2, 3, 4)]
+_ex("LG10.e", "Listen: max(L1) < min(L2) als strenge Teilordnung", "R: max(L1) < min(L2) auf den 15 Listen. Begründen Sie, dass R eine strenge Teilordnung ist, und stellen Sie sie in einem Hasse-Diagramm dar.",
+    lambda: rl.hasse_diagram(rl.make_relation(lambda a, b: max(a) < min(b), _L15)),
+    [E("irreflexiv, antisymmetrisch, transitiv", lambda r: {"irreflexiv", "antisymmetrisch", "transitiv"} <= _eig({(a, b) for a in _L15 for b in _L15 if max(a) < min(b)}, _L15), True, "Definition 8, nach Definition gerechnet"),
+     E("minimale Elemente (ohne Vorgänger)", lambda r: sorted(r.minimal), sorted(a for a in _L15 if not any(max(b) < min(a) for b in _L15)), "unabhängig")],
+    "Irreflexiv: max(L) < min(L) ist nie wahr. Transitiv: max(L1) < min(L2) ⩽ max(L2) < min(L3).", source="Lerngerüst Serie 10 (e); Lösung eigen")
+
+
+# ==========================================================================
+# Serie 11 — Graphen als Datenstruktur
+# ==========================================================================
+# Die Serie-11-PDF enthält handschriftliche Lösungen (nur als Bild). Die Graphen wurden aus den Bildern abgeschrieben und gegen die
+# Adjazenzlisten und -matrizen der Lösung gegengeprüft. Fehler der Handlösung stehen im Docstring von rechnen/graphen.py (Aufgabe 12, 14).
+from ..rechnen import graphen as gr
+
+_US = gr.graph([("LA", "LC"), ("LC", "J"), ("LC", "T"), ("J", "DB"), ("T", "O"), ("DB", "O")])
+_ex("SW11.4", "Strassennetz: Nachbarschaft und Grad", "Geben Sie für alle Knoten des Strassennetzes die Nachbarschaft N(X) und den Grad g(X) an.",
+    lambda: gr.neighborhood(_US),
+    [E("Grade", lambda r: {k: v["g"] for k, v in r.value.items()}, {"LA": 1, "LC": 3, "J": 2, "T": 2, "DB": 2, "O": 2}, "Handlösung der Serie 11"),
+     E("N(LC)", lambda r: set(r.value["LC"]["N"]), {"LA", "J", "T"}, "Handlösung der Serie 11")],
+    "N(X) sind alle Knoten, die durch eine Kante mit X verbunden sind; g(X) zählt die Kanten an X.", source="Serie 11, Aufgabe 4")
+_D5 = gr.graph(list(zip("ABBCCDEEFFH", "BCEDEGBFEHG")), directed=True, nodes=list("ABCDEFGH"))
+_ex("SW11.5", "Gerichteter Graph: Eingangs- und Ausgangsmenge und -grad", "Geben Sie für alle Knoten die Eingangsmenge N_in, die Ausgangsmenge N_out, den Eingangsgrad und den Ausgangsgrad an.",
+    lambda: gr.neighborhood(_D5),
+    [E("Eingangsgrade A bis H", lambda r: [r.value[x]["g_in"] for x in "ABCDEFGH"], [0, 2, 1, 1, 3, 1, 2, 1], "Handlösung der Serie 11"),
+     E("Ausgangsgrade A bis H", lambda r: [r.value[x]["g_out"] for x in "ABCDEFGH"], [1, 2, 2, 1, 2, 2, 0, 1], "Handlösung der Serie 11"),
+     E("Summe g_in = Summe g_out = |E|", lambda r: sum(v["g_in"] for v in r.value.values()) == sum(v["g_out"] for v in r.value.values()) == 11, True, "Handshaking Lemma, gerichtet")],
+    "N_out(X): Pfeile, die von X wegzeigen; N_in(X): Pfeile, die auf X zeigen.", source="Serie 11, Aufgabe 5")
+_E9 = {1: [("A", "B"), ("B", "C"), ("B", "E"), ("C", "D"), ("C", "E"), ("D", "E"), ("D", "G"), ("E", "F"), ("F", "H"), ("G", "H")],
+       2: [("A", "H"), ("B", "D"), ("B", "E"), ("C", "H"), ("C", "E"), ("E", "F"), ("F", "G")],
+       3: [("A", "B"), ("A", "C"), ("B", "H"), ("B", "E"), ("C", "D"), ("C", "H"), ("D", "G"), ("D", "H"), ("E", "B"), ("G", "F")],
+       4: [("A", "B"), ("A", "D"), ("A", "C"), ("D", "A")]}
+_N9 = {1: list("ABCDEFGH"), 2: list("ABCDEFGH"), 3: list("ABCDEFGH"), 4: list("ABCD")}
+_L9 = {1: ["B", "ACE", "BDE", "CEG", "BCDF", "EH", "DH", "FG"], 2: ["H", "DE", "EH", "B", "BCF", "EG", "F", "AC"],
+       3: ["BC", "EH", "DH", "GH", "B", "", "F", ""], 4: ["BCD", "", "", "A"]}
+_G9 = {k: gr.Graph(_E9[k], nodes=_N9[k], directed=k in (3, 4)) for k in _E9}
+for _k in _G9:
+    _ex(f"SW11.9{'abcd'[_k - 1]}", f"Graph {_k}: Adjazenzliste, Adjazenzmatrix, Inzidenzmatrix", f"Speichern Sie Graph {_k} als Adjazenzliste, Adjazenzmatrix und Inzidenzmatrix.",
+        (lambda k=_k: gr.graph_storage(_G9[k])),
+        [E("Adjazenzliste", lambda r, k=_k: [sorted(r.value["liste"][x]) for x in _N9[k]], [sorted(s) for s in _L9[_k]], "Handlösung der Serie 11"),
+         E("Adjazenzmatrix", lambda r, k=_k: r.value["adjazenz"], [[1 if b in _L9[_k][i] else 0 for b in _N9[_k]] for i in range(len(_N9[_k]))], "aus der Adjazenzliste der Handlösung"),
+         E("Inzidenzmatrix: eine Spalte je Kante", lambda r, k=_k: all(len(row) == len(_E9[k]) for row in r.value["inzidenz"]), True, "|E| Spalten")],
+        "Die Adjazenzliste nennt je Knoten seine Nachbarn; die Matrizen haben je Knoten eine Zeile; Inzidenzmatrix: je Kante eine Spalte (gerichtet Start +1, Ende −1).", source=f"Serie 11, Aufgabe 9 (Graph {_k})")
+_ex("SW11.11", "Kosten der Suche nach einer Kante", "Wie viele Elemente müssen im schlechtesten Fall durchsucht werden, um in Graph 1 die Nachbarschaft von E zu bestimmen bzw. zu prüfen, ob E und B verbunden sind (Adjazenzliste, -matrix, Inzidenzmatrix)?",
+    lambda: gr.lookup_costs(_G9[1], "E", "B"),
+    [E("Verbindung E–B prüfen: Liste, Matrix, Inzidenz", lambda r: [r.value[("A", s)] for s in ("Adjazenzliste", "Adjazenzmatrix", "Inzidenzmatrix")], [3, 1, 10], "Handlösung: g(B), 1, |E|"),
+     E("Nachbarschaft von E: Liste, Matrix, Inzidenz", lambda r: [r.value[("B", s)] for s in ("Adjazenzliste", "Adjazenzmatrix", "Inzidenzmatrix")], [4, 8, 70], "g(E), |V|, |E|·(|V|−1)")],
+    "Adjazenzliste: die Liste des Knotens durchlaufen; Matrix: eine Zeile; Inzidenzmatrix: alle Kanten.", source="Serie 11, Aufgabe 11")
+_ex("SW11.12", "Isomorphie-Test: 200 Knoten", "Ein Rechner prüft eine Abbildung auf Isomorphie in 0.001 s. Wie lange braucht der Test aller bijektiven Abbildungen zweier Graphen mit 200 Knoten?",
+    lambda: gr.isomorphism_time(200, "0.001"),
+    [E("200! Abbildungen", lambda r: r.value["abbildungen"], math.factorial(200), "math.factorial"),
+     E("log10(Sekunden)", lambda r: round(math.log10(r.value["sekunden"].numerator) - math.log10(r.value["sekunden"].denominator), 3), round(math.lgamma(201) / math.log(10) - 3, 3), "log10(200!) − 3"),
+     E("Jahre ≈ 10³⁶⁴", lambda r: "10^364" in r.summary, True, "Zusammenfassung")],
+    "200! ist die Zahl der Abbildungen. Die Handlösung vergisst den Faktor 0.001 (siehe rechnen/graphen.py).", source="Serie 11, Aufgabe 12 (mit Korrektur der Handlösung)")
+_PET = [("A", "B"), ("B", "C"), ("C", "D"), ("D", "E"), ("E", "A"), ("A", "F"), ("B", "G"), ("C", "H"), ("D", "I"), ("E", "J"), ("F", "H"), ("H", "J"), ("J", "G"), ("G", "I"), ("I", "F")]
+_F13 = dict(zip("ABCDEFGHIJ", [1, 2, 3, 4, 5, 0, 7, 9, 6, 8]))
+_ex("SW11.13", "Petersen-Graph: Isomorphie", "Sind der Petersen-Graph (A bis J) und der Graph mit der Abbildung f isomorph? Belegen Sie mit der Abbildung.",
+    lambda: gr.is_isomorphic(gr.Graph(_PET, nodes=list("ABCDEFGHIJ")), gr.Graph([(_F13[a], _F13[b]) for a, b in _PET], nodes=[_F13[x] for x in "ABCDEFGHIJ"])),
+    [E("isomorph", lambda r: r.isomorphic, True, "die Abbildung f der Aufgabe erhält alle Kanten"),
+     E("gefundenes f erhält die Kanten", lambda r: {frozenset((r.mapping[a], r.mapping[b])) for a, b in _PET} == {frozenset((_F13[a], _F13[b])) for a, b in _PET}, True, "Kantenmengen gleich nach Abbildung")],
+    "Je Knoten gleicher Grad und gleiche Nachbarschaft; die Matrizen müssen nach der Abbildung übereinstimmen.", source="Serie 11, Aufgabe 13")
+_H = {1: "A-B, A-C, A-E, B-D, B-F, C-D, C-G, D-H, E-F, E-G, F-H, G-H", 2: "J-O, J-P, J-L, O-I, O-M, P-I, P-K, I-N, L-M, L-K, M-N, K-N",
+      3: "B-G, B-C, B-A, G-A, G-F, C-D, A-D, A-E, F-E, D-E", 4: "J-K, K-M, M-H, J-L, L-M, L-H, L-N, N-I, H-I"}
+_ex("SW11.14", "Isomorphie von vier Graphen", "Welche der Graphen 1 bis 4 sind isomorph?",
+    lambda: _Teile("Isomorphie", [("Graph 1 und 2", gr.is_isomorphic(_H[1], _H[2])), ("Graph 3 und 4", gr.is_isomorphic(_H[3], _H[4]))]),
+    [E("Graph 1 ≅ Graph 2", lambda r: r.teile["Graph 1 und 2"].isomorphic, True, "Handlösung der Serie 11"),
+     E("Graph 3 ≇ Graph 4", lambda r: r.teile["Graph 3 und 4"].isomorphic, False, "verschiedene Knotenzahl")],
+    "Zuerst Knoten- und Kantenzahl und die Grade vergleichen.", source="Serie 11, Aufgabe 14 (Handlösung nennt Graph 2 irrtümlich zweimal)")
+_ex("LG11.a", "Durchschnittlicher Knotengrad: 25 Flughäfen, 1000 Verbindungen", "Wie viele Flugverbindungen hat ein Flughafen durchschnittlich, wenn der Graph mit 25 Flughäfen 1000 Kanten hat?",
+    lambda: gr.average_degree(25, 1000),
+    [E("2·1000 / 25 = 80", lambda r: r.value, 80, "Handshaking Lemma"),
+     E("Warnung: ein einfacher Graph hat höchstens 300 Kanten", lambda r: bool(r.warnings), True, "25·24/2 = 300 < 1000: parallele Kanten nötig")],
+    "Σ g = 2·|E|, geteilt durch die Zahl der Knoten.", source="Lerngerüst Serie 11 (a); Lösung eigen (Hinweis: parallele Kanten nötig)")
+_ex("LG11.c", "Isomorphie zweier Graphenpaare", "Sind die Graphen isomorph? Geben Sie die Abbildung der Knoten an und belegen Sie die Isomorphie mit Adjazenzmatrizen.",
+    lambda: _Teile("Isomorphie", [("Fünfeck", gr.is_isomorphic("A-B, B-C, C-D, D-E, E-A", "1-4, 4-2, 2-5, 5-3, 3-1")),
+                                   ("Zweites Paar", gr.is_isomorphic("A-B, A-D, A-E, B-C, B-D, B-E, C-D, D-E", "1-5, 1-4, 1-3, 2-5, 2-3, 3-5, 3-4, 4-5"))]),
+    [E("beide Paare isomorph", lambda r: [t.isomorphic for t in r.teile.values()], [True, True], "Abbildung belegt mit Adjazenzmatrizen")],
+    "Die Graphen wurden aus den Abbildungen des Lerngerüsts abgeschrieben (nur (c) in diesem Werkzeug).", source="Lerngerüst Serie 11 (c)")
+
+# ==========================================================================
+# Serie 12 — Spezielle Graphen
+# ==========================================================================
+# Die Serie 12 enthält nur Aufgabenstellungen; die Lösungen sind eigene Rechnungen mit unabhängiger Brute-Force-Probe.
+# Nicht abgedeckt (Aufgaben mit Zeichnungen, die nicht abgeschrieben wurden): 2, 6, 9, 12 sowie die optionalen 11 (nur K₃,₃), 13.
+from ..rechnen import spezialgraphen as spg
+
+_ex("SW12.1a", "Kanten eines k-regulären Graphen", "Wie viele Kanten hat ein k-regulärer Graph mit n Knoten? (hier k = 3, n = 8)",
+    lambda: spg.regular_graph(8, 3),
+    [E("n·k/2 = 12", lambda r: r.value, 12, "Handshaking Lemma"), E("Beispielgraph hat Grad 3", lambda r: all(r.graph.degree(x) == 3 for x in r.graph.nodes), True, "geprüft am Beispiel")],
+    "Σ g = n·k = 2·|E|.", source="Serie 12, Aufgabe 1 a; Lösung eigen")
+_ex("SW12.1b", "Kanten von Kₙ", "Wie viele Kanten hat der vollständige Graph Kₙ? (hier n = 7)",
+    lambda: spg.complete_graph(7),
+    [E("n(n−1)/2 = 21", lambda r: r.value, 21, "Handshaking Lemma, (n−1)-regulär"), E("gezählte Kanten", lambda r: len(r.graph.edges), math.comb(7, 2), "math.comb")],
+    "Jeder Knoten hat n − 1 Nachbarn, jede Kante wird doppelt gezählt.", source="Serie 12, Aufgabe 1 (zweite Teilaufgabe, dort wieder »a)« beschriftet); Lösung eigen")
+_ex("SW12.3", "Spielturnier: zehn Teams, je vier Gegner", "Zehn Teams, jedes spielt gegen vier andere. Wie können Sie das Planungsproblem mit einem Graphen beschreiben?",
+    lambda: spg.regular_graph(10, 4),
+    [E("4-regulärer Graph mit 10 Knoten", lambda r: (len(r.graph.nodes), {r.graph.degree(x) for x in r.graph.nodes}), (10, {4}), "Modell: Team = Knoten, Spiel = Kante"),
+     E("20 Spiele", lambda r: r.value, 20, "10·4/2")],
+    "Knoten = Teams, Kante = Spiel; jeder Knoten hat Grad 4.", source="Serie 12, Aufgabe 3; Lösung eigen")
+_T4 = {"A": [1, 3], "B": [1, 7], "C": [1, 2], "D": [1, 7, 3], "E": [2, 5], "F": [2, 4, 3], "G": [6, 3]}
+_ex("SW12.4", "Aufgaben auf sieben Personen verteilen", "Ist es möglich, die sieben Aufgaben so auf die sieben Personen zu verteilen, dass jede genau eine löst? Stellen Sie das Problem mit einem Graphen dar.",
+    lambda: spg.assignment(_T4),
+    [E("möglich", lambda r: r.possible, True, "perfektes Matching gefunden"),
+     E("gültige Zuordnung", lambda r: all(r.assignment[p] in _T4[p] for p in _T4) and sorted(r.assignment.values()) == list(range(1, 8)), True, "jede Aufgabe genau einmal, jede Person bei einer ihrer Aufgaben")],
+    "Bipartiter Graph Personen–Aufgaben; gesucht ist ein perfektes Matching.", source="Serie 12, Aufgabe 4; Lösung eigen")
+_ex("SW12.5", "Matchings mit k Kanten im Kₙ", "Wie viele verschiedene Matchings mit k Kanten gibt es im vollständigen Graphen Kₙ? (hier n = 6, k = 2)",
+    lambda: spg.count_matchings(6, 2),
+    [E("45", lambda r: r.value, math.comb(6, 4) * 3, "C(6, 4)·3 Zerlegungen von 4 Knoten in 2 Paare"), E("n!/(2^k·k!·(n−2k)!)", lambda r: r.value, math.factorial(6) // (4 * 2 * 2), "von Hand")],
+    "Die 2k Knoten wählen, dann in Paare zerlegen.", kind="optional", source="Serie 12, Aufgabe 5 (optional); Lösung eigen")
+_ex("SW12.7", "Bipartit mit |L| = |R|: Gradsummen", "Gegeben sei ein bipartiter Graph mit |L| = |R|. Welche Behauptungen stimmen: a) Summe der Knotengrade in L und R ist identisch, b) die Summe in L ist gerade, c) die Summe in L und R ist gerade? (Beispiel K₃,₃)",
+    lambda: spg.complete_bipartite(3, 3),
+    [E("a) Summe in L = Summe in R = |E|", lambda r: sum(r.graph.degree(x) for x in r.L) == sum(r.graph.degree(x) for x in r.R) == 9, True, "jede Kante hat ein Ende in L und eins in R"),
+     E("b) falsch: die Summe in L ist 9, ungerade", lambda r: sum(r.graph.degree(x) for x in r.L) % 2 == 1, True, "Gegenbeispiel K₃,₃"),
+     E("c) stimmt: Summe L + Summe R = 2·|E|", lambda r: (sum(r.graph.degree(x) for x in r.L) + sum(r.graph.degree(x) for x in r.R)) % 2 == 0, True, "Handshaking Lemma")],
+    "Jede Kante zählt genau einmal zur Summe in L und einmal zu der in R.", source="Serie 12, Aufgabe 7; Lösung eigen")
+_ex("SW12.8", "Grösste Kantenzahl eines vollständigen bipartiten Graphen", "Wie viele Kanten kann ein vollständiger bipartiter Graph mit total n Knoten maximal haben? (hier n = 7)",
+    lambda: spg.max_bipartite_edges(7),
+    [E("⌊n²/4⌋ = 12", lambda r: r.value, 12, "von Hand: 3·4"), E("Brute Force über a·(7−a)", lambda r: r.value, max(a * (7 - a) for a in range(1, 7)), "Python max()")],
+    "|L| = a, |R| = n − a: a·(n−a) ist am grössten bei möglichst gleichen Seiten.", source="Serie 12, Aufgabe 8; Lösung eigen")
+_ex("SW12.10", "Schranken für planare Graphen", "Warum gilt 2·|E| ⩾ 3·|F|, |E| ⩽ 3·|V| − 6, und warum ist der durchschnittliche Knotengrad kleiner als 6? (Beispiel V = 8, E = 12)",
+    lambda: spg.planar_bounds(V=8, E=12),
+    [E("höchstens 3·8 − 6 = 18 Kanten", lambda r: r.value["max_kanten"], 18, "Theorem von Euler"), E("12 Kanten erfüllen die Schranke", lambda r: r.value["erfuellt"], True, "12 ⩽ 18")],
+    "Jede Fläche hat mindestens 3 Randkanten, jede Kante grenzt an höchstens 2 Flächen; dann Euler einsetzen.", source="Serie 12, Aufgabe 10; Lösung eigen")
+_ex("SW12.11", "The Utilities Problem ist nicht planar", "Begründen Sie mit dem Theorem von Euler, dass der Graph des The Utilities Problem (K₃,₃) nicht planar ist.",
+    lambda: spg.planar_check(spg.complete_bipartite(3, 3).graph),
+    [E("nicht planar", lambda r: r.planar, False, "|E| = 9 > 2·6 − 4 = 8"), E("Begründung nennt die Schranke 2·|V| − 4", lambda r: "2·|V| − 4" in "".join(s.detail for s in r.steps), True, "Beweis der Aufgabe")],
+    "Bipartit heisst ohne Dreiecke: jede Fläche hat mindestens 4 Randkanten, also |E| ⩽ 2·|V| − 4.", kind="optional", source="Serie 12, Aufgabe 11 (optional); Lösung eigen")
+_ex("SW12.14", "Kanten eines Baums", "Wie viele Kanten hat ein Baum mit n Knoten? (hier n = 10)",
+    lambda: spg.tree_edge_count(10),
+    [E("n − 1 = 9", lambda r: r.value, 9, "jeder Nicht-Wurzel-Knoten hat genau eine Kante zum Elternknoten")], "Wurzel wählen und die Kanten zu den Elternknoten zählen.", source="Serie 12, Aufgabe 14; Lösung eigen")
+_ex("SW12.15", "3-facher Baum mit Tiefe 8", "Wie viele Knoten kann ein 3-facher Baum mit maximaler Tiefe 8 höchstens haben?",
+    lambda: spg.max_tree_nodes(3, 8),
+    [E("9841", lambda r: r.value, sum(3 ** i for i in range(9)), "Python: 1 + 3 + … + 3⁸")], "Tiefe i hat höchstens 3ⁱ Knoten; geometrische Summe.", source="Serie 12, Aufgabe 15; Lösung eigen")
+_TR = {1: "A-B, A-E, C-D, D-F", 2: "A-C, B-C, B-E, C-F, D-E", 3: "A-D, B-E, B-F, C-D, C-F", 4: "A-C, A-D, A-F, B-F, C-E, C-F"}
+_ex("SW12.16", "Sind die vier Graphen Bäume?", "Sind die folgenden als Adjazenzliste gespeicherten Graphen Bäume? (Kantenlisten aus den Listen abgeleitet)",
+    lambda: _Teile("Bäume", [(f"Graph {k}", spg.tree_check(v)) for k, v in _TR.items()]),
+    [E("Graph 1 bis 4: nein, ja, ja, nein", lambda r: [r.teile[f"Graph {k}"].is_tree for k in (1, 2, 3, 4)], [False, True, True, False], "zusammenhängend und kreisfrei, von Hand"),
+     E("|E| = |V| − 1 und zusammenhängend", lambda r: [len(t.graph.edges) == len(t.graph.nodes) - 1 and t.connected for t in r.teile.values()], [False, True, True, False], "Probe")],
+    "Zusammenhängend und kreisfrei; oder |E| = |V| − 1 bei zusammenhängendem Graphen.", source="Serie 12, Aufgabe 16; Lösung eigen (Kantenlisten aus den Adjazenzlisten abgeschrieben)")
+_ex("SW12.B1", "Baum mit Wurzel A: Eltern, Kinder, Geschwister, innere Knoten", "Bestimmen Sie im Baum der Seite 11 mit Wurzel A innere Knoten, Blätter, Tiefe, und für E den Eltern-, die Kind- und den Geschwisterknoten.",
+    lambda: spg.tree_structure("A-B, A-C, C-D, C-E, E-F, E-G, E-H, G-I", "A"),
+    [E("E: Eltern C, Kinder F, G, H, Geschwister D", lambda r: (r.parent["E"], r.children["E"], r.siblings["E"]), ("C", ["F", "G", "H"], ["D"]), "Text der Serie, Seite 11"),
+     E("innere Knoten (inkl. Wurzel)", lambda r: r.inner, ["A", "C", "E", "G"], "innere Knoten haben Kinder"),
+     E("Tiefe", lambda r: r.depth, {"A": 0, "B": 1, "C": 1, "D": 2, "E": 2, "F": 3, "G": 3, "H": 3, "I": 4}, "Kanten bis zur Wurzel")],
+    "Der Elternknoten liegt näher an der Wurzel; Kinder desselben Elternknotens sind Geschwister.", source="Serie 12, Seite 11 (Beispiel im Text)")
+_ex("LG12.a", "Kanten eines 5-regulären Graphen mit 10 Knoten", "Wie viele Kanten hat ein 5-regulärer Graph mit 10 Knoten?",
+    lambda: spg.regular_graph(10, 5), [E("25", lambda r: r.value, 25, "10·5/2")], "Σ g = 2·|E|.", source="Lerngerüst Serie 12 (a)")
+_ex("LG12.b", "Kein 3-regulärer Graph mit 7 Knoten", "Warum gibt es keinen 3-regulären Graphen mit 7 Knoten?",
+    lambda: spg.regular_graph(7, 3),
+    [E("existiert nicht", lambda r: r.exists, False, "n·k = 21 ist ungerade"), E("keine Kantenzahl", lambda r: r.value, None, "|E| = 21/2 ist keine ganze Zahl")],
+    "Die Summe aller Grade muss gerade sein.", source="Lerngerüst Serie 12 (b)")
+_ex("LG12.c", "Cliquenzahl im bipartiten und im vollständigen Graphen", "Wie gross ist die Cliquenzahl in einem bipartiten Graphen, wie in einem vollständigen Graphen?",
+    lambda: _Teile("Cliquenzahl", [("bipartit (K₃,₄)", spg.clique_number(spg.complete_bipartite(3, 4).graph)), ("vollständig (K₅)", spg.clique_number(spg.complete_graph(5).graph))]),
+    [E("bipartit: 2", lambda r: r.teile["bipartit (K₃,₄)"].number, 2, "kein Dreieck, aber Kanten"), E("vollständig Kₙ: n", lambda r: r.teile["vollständig (K₅)"].number, 5, "alle Knoten paarweise verbunden")],
+    "Beispiele K₃,₄ und K₅; allgemein: bipartit höchstens 2 (ein Dreieck wäre ein Kreis ungerader Länge), Kₙ genau n.", source="Lerngerüst Serie 12 (c)")
+_SRV = {"A1": ["S1", "S2", "S3"], "A2": ["S2", "S4"], "A3": ["S1", "S3", "S5"], "A4": ["S3", "S4", "S5"], "A5": ["S1", "S2", "S5"]}
+_ex("LG12.d", "Fünf Aufgaben auf fünf Server", "Ist es möglich, die fünf Aufgaben auf die fünf Server zu verteilen, wenn jeder Server nur eine Aufgabe ausführen soll? Stellen Sie das Problem mit einem Graphen dar.",
+    lambda: spg.assignment(_SRV),
+    [E("möglich", lambda r: r.possible, True, "perfektes Matching"), E("gültig", lambda r: all(r.assignment[a] in _SRV[a] for a in _SRV) and len(set(r.assignment.values())) == 5, True, "alle Server verschieden")],
+    "Bipartiter Graph Aufgaben–Server mit Kanten bei »ausführbar auf«.", source="Lerngerüst Serie 12 (d)")
+_ex("LG12.e", "Bauer: 8 Pfosten, 11 Gitterdrähte, wie viele Weiden", "Ein Bauer schlägt 8 Pfosten ein und spannt 11 sich nicht kreuzende Gitterdrähte. Wie viele Weiden sind umzäunt?",
+    lambda: spg.euler_formula(V=8, E=11),
+    [E("|F| = 5 Flächen", lambda r: r.value, 5, "2 − 8 + 11"), E("4 umzäunte Weiden (ohne äussere Fläche)", lambda r: r.value - 1, 4, "die äussere Fläche ist keine Weide")],
+    "Theorem von Euler nach |F| auflösen; die äussere Fläche abziehen.", source="Lerngerüst Serie 12 (e); Annahme: das Gitter ist zusammenhängend")
+_ex("LG12.f", "Blätter eines 4-fachen Baums mit Tiefe 3", "Wie viele Blattknoten kann ein 4-facher Baum mit maximaler Tiefe 3 höchstens haben?",
+    lambda: spg.max_tree_nodes(4, 3), [E("4³ = 64", lambda r: r.leaves, 64, "alle Knoten der letzten Ebene")], "Höchstens 4ⁱ Knoten in Tiefe i.", source="Lerngerüst Serie 12 (f)")
+_M12 = [[0, 0, 1, 0, 0, 0, 1, 0], [0, 0, 0, 1, 0, 0, 0, 0], [1, 0, 0, 1, 0, 1, 0, 0], [0, 1, 1, 0, 0, 0, 0, 1],
+        [0, 0, 0, 0, 0, 0, 0, 1], [0, 0, 1, 0, 0, 0, 0, 0], [1, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 1, 1, 0, 0, 0]]
+_ex("LG12.g", "Baum aus der Adjazenzmatrix, Wurzel C", "Die Adjazenzmatrix eines Baums mit Wurzelknoten C (3. Spalte) ist gegeben. Bestimmen Sie innere Knoten, Blattknoten, Eltern-, Kind- und Geschwisterknoten.",
+    lambda: spg.tree_structure(gr.Graph.from_adjacency_matrix(_M12, list("ABCDEFGH")), "C"),
+    [E("innere Knoten", lambda r: r.inner, ["A", "C", "D", "H"], "Knoten mit Kindern, aus der Matrix gelesen"),
+     E("Blattknoten", lambda r: r.leaves, ["B", "E", "F", "G"], "Knoten ohne Kinder"),
+     E("D: Kinder B, H", lambda r: r.children["D"], ["B", "H"], "Zeile D der Matrix")],
+    "Zeile = Nachbarn; von C aus nach aussen gehen.", source="Lerngerüst Serie 12 (g)")
 
 
 # ==========================================================================

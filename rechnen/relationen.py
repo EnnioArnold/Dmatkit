@@ -136,6 +136,13 @@ def _universe(A, R=None) -> list:
     return sorted(xs, key=_key)
 
 
+def _uni(A, R, rel) -> list:
+    """Grundmenge: A, sonst die der Ergebnisobjekt-Relation (auch Elemente ohne Paar), sonst alle vorkommenden Elemente."""
+    if A is None and isinstance(R, RelationResult) and R.universe:
+        return list(R.universe)
+    return _universe(A, rel)
+
+
 def power_set(A) -> list:
     """Potenzmenge P(A) als Liste von frozensets, nach Grösse geordnet (für die Teilmengenrelation)."""
     xs = sorted(set(A), key=_key)
@@ -266,7 +273,7 @@ def relation_complement(R, A=None, B=None) -> RelationResult:
     '{[1, 1], [2, 1], [2, 2]}'
     """
     rel = _pairs_of(R)
-    xs = _universe(A, rel)
+    xs = _uni(A, R, rel)
     ys = xs if B is None else _universe(B)
     if len(xs) * len(ys) > MAX_PAIRS:
         raise ValueError(f"A × B hat mehr als {MAX_PAIRS} Paare")
@@ -289,7 +296,7 @@ def relation_inverse(R, A=None) -> RelationResult:
     """
     rel = _pairs_of(R)
     inv = {(y, x) for x, y in rel}
-    res = _result(inv, _universe(A, rel | inv), "Umkehrrelation R⁻¹", f"{len(inv)} Paare (jedes Paar von R umgedreht)")
+    res = _result(inv, _uni(A, R, rel | inv), "Umkehrrelation R⁻¹", f"{len(inv)} Paare (jedes Paar von R umgedreht)")
     res.steps.append(Step("Vertauschen", "In jedem Paar [x, y] ∈ R werden x und y vertauscht.", items=[("R", _set(rel)), ("R⁻¹", _set(inv))], rule="Umkehrrelation"))
     return res
 
@@ -416,7 +423,7 @@ def relation_properties(R, A=None) -> PropertiesResult:
     ['antisymmetrisch', 'reflexiv', 'symmetrisch', 'transitiv']
     """
     rel = _pairs_of(R)
-    xs = _universe(A, rel)
+    xs = _uni(A, R, rel)
     if len(rel) > MAX_PAIRS:
         raise ValueError(f"Höchstens {MAX_PAIRS} Paare")
     bad = [p for p in rel if p[0] not in xs or p[1] not in xs]
@@ -494,7 +501,7 @@ def relation_closure(R, kind: str, A=None) -> RelationResult:
     if k is None:
         raise ValueError("kind muss »reflexiv«, »symmetrisch« oder »transitiv« sein")
     rel = _pairs_of(R)
-    xs = _universe(A, rel)
+    xs = _uni(A, R, rel)
     if len(rel) > MAX_PAIRS or len(xs) > 120 and k == "transitiv":
         raise ValueError("Relation zu gross für die Hülle")
     hull, rounds = _closure_pairs(rel, xs, k)
@@ -526,7 +533,7 @@ def relation_closures(R, A=None) -> RelationResult:
     """Reflexive, symmetrische und transitive Hülle in einem Rechenweg (Aufgabe 12). Die Hüllen stehen in ``reflexive``,
     ``symmetric`` und ``transitive`` (je ein ``RelationResult``)."""
     rel = _pairs_of(R)
-    xs = _universe(A, rel)
+    xs = _uni(A, R, rel)
     parts = {k: relation_closure(rel, k, xs) for k in ("reflexiv", "symmetrisch", "transitiv")}
     res = _result(rel, xs, "Die drei Hüllen von R", "reflexiv, symmetrisch, transitiv")
     for name, p in parts.items():
@@ -662,7 +669,7 @@ def equivalence_classes(R, A=None) -> ClassesResult:
     [[1, 2]]
     """
     rel = _pairs_of(R)
-    xs = _universe(A, rel)
+    xs = _uni(A, R, rel)
     props = relation_properties(rel, xs)
     if props.kind != "Äquivalenz":
         miss = [p for p in ("reflexiv", "symmetrisch", "transitiv") if p not in props.properties]
@@ -746,7 +753,7 @@ def hasse_diagram(R, A=None) -> HasseResult:
     erlaubt; sonst nennt der Fehler die verletzte Eigenschaft. ``edges`` sind die Linien (x unter y, y direkter Nachfolger).
     """
     rel = _pairs_of(R)
-    xs = _universe(A, rel)
+    xs = _uni(A, R, rel)
     props = relation_properties(rel, xs)
     pr = props.properties
     if not ("transitiv" in pr and "antisymmetrisch" in pr and ("reflexiv" in pr or "irreflexiv" in pr)):
