@@ -438,6 +438,10 @@ def _neue_szenen(modul: str, erwartet: dict[str, int], **szenen: str) -> None:
     _ERWARTET.update(erwartet)
 
 
+_neue_szenen("aussagenlogik", {"wahrheitstabelle": 14, "aequivalenz": 14},
+             wahrheitstabelle="WahrheitstabelleScene", aequivalenz="AequivalenzScene")
+
+
 # --------------------------------------------------------------------------
 # Rendern
 # --------------------------------------------------------------------------
