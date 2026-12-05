@@ -3133,8 +3133,8 @@ class ResultView(QScrollArea):
         self._clear()
         self.vm = None
         self.message = ("busy", text)
-        orb = ThinkingOrb(64)
-        orb.set_colors([T["blue_hi"], T["text"], T["sec"]])
+        orb = ThinkingOrb(64, "working")
+        orb.set_dark(T["dark"])
         self.lay.addSpacing(40)
         self.lay.addWidget(orb, 0, Qt.AlignHCenter)
         self.lay.addSpacing(8)
