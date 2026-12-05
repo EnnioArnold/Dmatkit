@@ -458,6 +458,9 @@ _neue_szenen("induktion", {"domino": 12, "induktion_quadrate": 12},
              domino="DominoScene", induktion_quadrate="InduktionQuadrateScene")
 _neue_szenen("zaehlen", {"kombinationen": 14, "inklusion": 12},
              kombinationen="KombinationenScene", inklusion="InklusionScene")
+_neue_szenen("relationen", {"verkettung": 40, "huellen": 40, "aequivalenzklassen": 28, "hasse": 22},
+             verkettung="VerkettungScene", huellen="HuellenScene", aequivalenzklassen="AequivalenzklassenScene",
+             hasse="HasseScene")
 _neue_szenen("graphen", {"handshake": 36, "isomorphie": 36, "adjazenzmatrix": 40},
              handshake="HandshakeScene", isomorphie="IsomorphieScene", adjazenzmatrix="AdjazenzmatrixScene")
 

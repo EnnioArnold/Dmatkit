@@ -44,14 +44,15 @@ def szenenpos(pos: dict, mitte, breite: float, hoehe: float) -> dict:
     return {v: np.array([mitte[0] + (x - 0.5) * breite, mitte[1] + (y - 0.5) * hoehe, 0.0]) for v, (x, y) in pos.items()}
 
 
-def graph_objekte(s, knoten, kanten, sp, r: float = 0.27, size: int = 24):
-    """(punkte, linien): Knoten (Kreis + Beschriftung, nach vorn) und Kanten (Liste, gleiche Reihenfolge wie `kanten`)."""
+def graph_objekte(s, knoten, kanten, sp, r: float = 0.27, size: int = 24, namen: dict | None = None):
+    """(punkte, linien): Knoten (Kreis + Beschriftung, nach vorn) und Kanten (Liste, gleiche Reihenfolge wie `kanten`);
+    `namen` bildet Schlüssel auf eine andere Beschriftung ab."""
     mod, th = s.mod, s.th
     linien = [mod.Line(sp[a], sp[b], color=th.text, stroke_width=3.5).set_z_index(0) for a, b in kanten]
     punkte = {}
     for v in knoten:
         kreis = mod.Circle(radius=r, stroke_color=th.text, stroke_width=3, fill_color=th.background, fill_opacity=1)
-        t = s.txt(v, size)
+        t = s.txt((namen or {}).get(v, v), size)
         if t.width > 1.5 * r:
             t.scale(1.5 * r / t.width)
         punkte[v] = mod.VGroup(kreis, t.move_to(kreis)).move_to(sp[v]).set_z_index(1)
