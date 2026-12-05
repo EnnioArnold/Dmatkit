@@ -448,6 +448,8 @@ _neue_szenen("kalkuel", {"resolution": 14, "schlussregel": 10},
 _neue_szenen("algorithmen", {"wachstum": 12, "o_notation": 12},
              wachstum="WachstumScene", o_notation="ONotationScene")
 _neue_szenen("rekursion", {"aufrufbaum": 14}, aufrufbaum="AufrufbaumScene")
+_neue_szenen("induktion", {"domino": 12, "induktion_quadrate": 12},
+             domino="DominoScene", induktion_quadrate="InduktionQuadrateScene")
 
 # --------------------------------------------------------------------------
 # Rendern
