@@ -2,9 +2,9 @@
 """
 dmatkit — Diskrete Mathematik für Datenstrukturen und Algorithmen, mit Rechenweg.
 
-Gebaut zum Modul DMATH-ALGO der HSLU (Semesterwochen 1 bis 9: Datentypen,
+Gebaut zum Modul DMATH-ALGO der HSLU (Semesterwochen 1 bis 12: Datentypen,
 Aussagenlogik, Prädikatenlogik, Beweiskalkül, Analyse von Algorithmen, Rekursion, Induktion,
-Zähltechniken, komplexere Zähltechniken).
+Zähltechniken, komplexere Zähltechniken, Relationen, Graphen, spezielle Graphen).
 Jedes Verfahren zeigt den Rechenweg so, wie er in der Prüfung auf dem Papier
 stünde, und nennt die angewandte Regel.
 
@@ -33,6 +33,12 @@ Kurzübersicht
     dk.count_bitwords(8, ones=2)                                # SW8: 28 Bitwörter mit genau 2 Einsen
     dk.count_divisible(1000, [2, 3, 5])                         # SW9: Inklusion und Exklusion, 734
     dk.gf_coins([1, 2, 5], 15)                                  # SW9: erzeugende Funktion, 18 Möglichkeiten
+    dk.relation_closure([(1, 2), (2, 3)], "transitiv")          # SW10: transitive Hülle, [1, 3] kommt dazu
+    dk.hasse_diagram(dk.make_relation("istTeilerVon", [1, 2, 3, 4, 6, 8, 12]))   # SW10: Hasse-Diagramm
+    dk.graph_storage(dk.graph("A-B, B-C, C-A"))                 # SW11: Adjazenzliste, -matrix, Inzidenzmatrix
+    dk.is_isomorphic("A-B, B-C, C-D, D-E, E-A", "1-4, 4-2, 2-5, 5-3, 3-1")   # SW11: Isomorphie mit Abbildung f
+    dk.planar_check(dk.complete_bipartite(3, 3).graph)          # SW12: nicht planar (Utilities Problem)
+    dk.assignment({"A": [1, 3], "B": [1, 7], "C": [1, 2]})      # SW12: perfektes Matching
 
 Jedes Ergebnis zeigt sich im Notebook von selbst. `.latex()` liefert den
 Rechenweg zum Einfügen in eine Abgabe, `.show()` zeigt ihn, und für die
@@ -48,8 +54,8 @@ from __future__ import annotations
 import importlib as _il
 import sys as _sys
 
-from .rechnen import (algorithmen, aussagenlogik, core, datentypen, induktion, kalkuel,
-                      praedikate, rekursion, render, zaehlen, zaehlkomplex)
+from .rechnen import (algorithmen, aussagenlogik, core, datentypen, graphen, induktion, kalkuel,
+                      praedikate, rekursion, relationen, render, spezialgraphen, zaehlen, zaehlkomplex)
 from .rechnen.core import (Formula, Var, Const, Not, And, Or, Xor, Implies, Iff,
                            TRUE, FALSE, parse, big_and, big_or, flatten, bit,
                            assignments, truth_vector, models, is_tautology,
@@ -58,7 +64,8 @@ from .rechnen.render import Result, Step, Table, show_tex, tex_to_text
 
 # Die öffentlichen Namen jeder Semesterwoche. Bei Doppelungen gewinnt SW4
 # (entails liefert ein Ergebnis mit Rechenweg; bool(r) ist die Antwort).
-for _mod in (datentypen, aussagenlogik, praedikate, kalkuel, algorithmen, rekursion, induktion, zaehlen, zaehlkomplex):
+for _mod in (datentypen, aussagenlogik, praedikate, kalkuel, algorithmen, rekursion, induktion, zaehlen, zaehlkomplex,
+             relationen, graphen, spezialgraphen):
     for _name in _mod.__all__:
         if _mod is algorithmen and _name in ("classify", "parse_term"):
             continue
@@ -71,6 +78,7 @@ from .grafik.plots import (COLORS, has_plotly, plot_bits, plot_connectives,   # 
                            plot_entailment, plot_growth, plot_halving,
                            plot_quantifier, plot_recursion_tree, plot_resolution, plot_steps,
                            plot_syntax_tree, plot_tiling, plot_truth_table, plotly_growth)
+from .grafik.plots_graph import plot_graph, plot_hasse, plot_relation   # noqa: E402
 
 __version__ = "0.1.0"
 
@@ -85,6 +93,9 @@ WEEKS = {
     7: ("Mathematische Induktion", induktion),
     8: ("Grundlegende Zähltechniken", zaehlen),
     9: ("Komplexere Zähltechniken", zaehlkomplex),
+    10: ("Relationen", relationen),
+    11: ("Graphen als Datenstruktur", graphen),
+    12: ("Spezielle Graphen", spezialgraphen),
 }
 
 
@@ -104,7 +115,8 @@ def info() -> str:
     lines += ["", "Zeichnen:",
               "  plot_syntax_tree, plot_truth_table, plot_connectives, plot_entailment,",
               "  plot_resolution, plot_bits, plot_quantifier, plot_growth, plot_steps,",
-              "  plot_halving, plot_recursion_tree, plot_tiling, plotly_growth",
+              "  plot_halving, plot_recursion_tree, plot_tiling, plot_relation, plot_hasse,",
+              "  plot_graph, plotly_growth",
               f"  Plotly für Interaktives: {'vorhanden' if has_plotly() else 'fehlt'}",
               "", "Jedes Ergebnis kennt .latex(), .show() und (wo sinnvoll) .figure()."]
     return "\n".join(lines)
@@ -117,6 +129,6 @@ for _alias, _real in (("plots", "grafik.plots"), ("exercises", "aufgaben.exercis
     _sys.modules[f"{__name__}.{_alias}"] = _m
     globals()[_alias] = _m
 for _alias in ("core", "render", "datentypen", "aussagenlogik", "praedikate", "kalkuel",
-               "algorithmen", "rekursion", "induktion", "zaehlen", "zaehlkomplex"):
+               "algorithmen", "rekursion", "induktion", "zaehlen", "zaehlkomplex", "relationen", "graphen", "spezialgraphen"):
     _sys.modules[f"{__name__}.{_alias}"] = globals()[_alias]
 del _il, _sys, _alias, _real, _m
