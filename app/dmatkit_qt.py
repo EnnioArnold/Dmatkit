@@ -38,8 +38,11 @@ import math
 import os
 import re
 import sys
+import shutil
+import subprocess
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -59,14 +62,15 @@ try:
 except Exception:                                            # pragma: no cover
     pass
 
-from PySide6.QtCore import (QBuffer, QByteArray, QIODevice, QObject, QPoint,
-                            QPointF, QPropertyAnimation, QRectF, QSize, Qt, QThread, QTimer, QUrl,
-                            QVariantAnimation, Signal)
+from PySide6.QtCore import (QBuffer, QByteArray, QEasingCurve, QEvent, QIODevice, QObject, QPoint,
+                            QPointF, QPropertyAnimation, QRectF, QSettings, QSize, Qt, QThread, QTimer,
+                            QUrl, Signal)
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QFontDatabase, QFontInfo, QFontMetricsF,
-                           QGuiApplication, QImage, QPainter, QPen, QRadialGradient)
-from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QFrame,
-                               QGraphicsDropShadowEffect, QGraphicsOpacityEffect, QHBoxLayout, QLabel,
-                               QLineEdit, QMainWindow, QMenu, QPlainTextEdit,
+                           QGuiApplication, QImage, QLinearGradient, QMovie, QPainter, QPen, QPixmap,
+                           QRadialGradient)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QFileDialog, QFrame,
+                               QGraphicsOpacityEffect, QHBoxLayout, QLabel,
+                               QLineEdit, QMainWindow, QMenu, QPlainTextEdit, QProgressBar,
                                QPushButton, QScrollArea, QSizePolicy,
                                QStackedWidget, QStyle, QStyleOption, QVBoxLayout, QWidget)
 
@@ -74,7 +78,8 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QFrame,
 # GitHub-Download »dmatkit-main« heisst oder man `python3 app/dmatkit_qt.py`
 # aufruft. Darum hier von Hand als Paket anmelden, vor allen Importen.
 _HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # orb liegt neben dieser Datei
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # orb und seiten/ liegen neben dieser Datei
+sys.modules.setdefault("dmatkit_qt", sys.modules[__name__])        # seiten/* importieren dieses Modul
 if "dmatkit" not in sys.modules:
     import importlib.util as _ilu
     _spec = _ilu.spec_from_file_location(
@@ -92,15 +97,16 @@ from dmatkit import design as ds                              # noqa: E402
 from dmatkit.rechnen.core import fmt                          # noqa: E402
 from dmatkit.rechnen.render import tex_any, text_any, tex_to_text   # noqa: E402
 from orb import ThinkingOrb                                   # noqa: E402
+from seiten import animationen                                # noqa: E402
 
 # Animationen sind freiwillig: ohne manimgx sagt der Reiter, was zu tun ist.
 try:
     from dmatkit.grafik import anim as dk_anim
 except Exception:                                            # pragma: no cover
     dk_anim = None
+# QtMultimedia spielt das MP4 ab; fehlt es, bleibt »Im Player öffnen«.
 try:
-    from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
-    from PySide6.QtMultimediaWidgets import QVideoWidget
+    from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
     HAS_VIDEO = True
 except Exception:                                            # pragma: no cover
     HAS_VIDEO = False
@@ -108,1898 +114,20 @@ except Exception:                                            # pragma: no cover
 MINUS = "−"
 
 
-# ==========================================================================
-# Eingaben lesen und Fehler freundlich sagen
-# ==========================================================================
-#
-# Alles in diesem und den folgenden Abschnitten bis »Farben und Schriften«
-# kommt ohne Fenster aus und lässt sich im Test direkt aufrufen. Nichts davon
-# benutzt eval: Zahlen, Listen und Mengen liest ast.literal_eval, Formeln und
-# Prädikate liest der Kern selbst.
+from seiten.rechnungen import *                                # noqa: E402,F401,F403
+from seiten.rechnungen import (DEFAULTS, EXAMPLES, PAGES, PAGE_KEYS, InputError, calc, figure_names,  # noqa: E402,F401
+                               make_figure, friendly_error, growth_args, NO_FIGURE, action_of,
+                               Field, Action, PageSpec, MAX_INPUT)
+from seiten.pruefung import *                                  # noqa: E402,F401,F403
+from seiten.pruefung import (APPID_FILE, load_appid, save_appid, run_wolfram_checks, wolfram_support,  # noqa: E402,F401
+                             wolfram_subtitle, network_selftest, wolfram_text, Check, WolframReport)
 
-class InputError(ValueError):
-    """Eine Eingabe, die der Mensch korrigieren kann — mit fertigem Satz."""
 
-
-FORMULA_HELP = ("Erlaubt sind and/or/not/xor, ∧ ∨ ¬ ⊕, -> und <->, Klammern sowie "
-                "Variablen wie A, B, P, Q (Beispiel: (A or B) and not C).")
-MAX_INPUT = 4000
-
-
-def _clip(text: str, what: str = "Die Eingabe") -> str:
-    if len(text) > MAX_INPUT:
-        raise InputError(f"{what} ist zu lang (höchstens {MAX_INPUT} Zeichen).")
-    return text
-
-
-def get_text(p: dict, key: str, what: str) -> str:
-    s = (p.get(key) or "").strip()
-    if not s:
-        raise InputError(f"Bitte {what} eingeben.")
-    return _clip(s)
-
-
-def get_int(p: dict, key: str, what: str, lo: int | None = None, hi: int | None = None) -> int:
-    raw = get_text(p, key, what)
-    s = raw.replace(MINUS, "-").replace("'", "").replace("’", "").replace("_", "").replace(" ", "")
-    try:
-        value = int(s)
-    except ValueError:
-        raise InputError(f"»{raw}« ist keine ganze Zahl (gebraucht für {what}).") from None
-    if lo is not None and value < lo:
-        raise InputError(f"{what[0].upper() + what[1:]} muss mindestens {lo} sein (eingegeben: {value}).")
-    if hi is not None and value > hi:
-        raise InputError(f"{what[0].upper() + what[1:]} darf höchstens {hi} sein (eingegeben: {value}).")
-    return value
-
-
-def get_fraction(p: dict, key: str, what: str, positive: bool = True) -> Fraction:
-    raw = get_text(p, key, what)
-    try:
-        value = Fraction(raw.replace(",", ".").replace(MINUS, "-").replace(" ", ""))
-    except (ValueError, ZeroDivisionError):
-        raise InputError(f"»{raw}« ist keine Zahl (gebraucht für {what}). Erlaubt sind 60, 0.5, "
-                         "3/2 oder 1e9.") from None
-    if positive and value <= 0:
-        raise InputError(f"{what[0].upper() + what[1:]} muss grösser als 0 sein.")
-    return value
-
-
-def split_top(text: str, sep: str = ",") -> list[str]:
-    """Teilt an `sep` ausserhalb von Klammern und Anführungszeichen."""
-    parts, depth, quote, cur = [], 0, "", []
-    for ch in text:
-        if quote:
-            cur.append(ch)
-            if ch == quote:
-                quote = ""
-        elif ch in "'\"":
-            quote = ch
-            cur.append(ch)
-        elif ch in "([{":
-            depth += 1
-            cur.append(ch)
-        elif ch in ")]}":
-            depth -= 1
-            cur.append(ch)
-        elif ch == sep and depth == 0:
-            parts.append("".join(cur))
-            cur = []
-        else:
-            cur.append(ch)
-    parts.append("".join(cur))
-    return [x.strip() for x in parts if x.strip()]
-
-
-def _literal(text: str, what: str):
-    try:
-        return ast.literal_eval(text.strip())
-    except (ValueError, SyntaxError, MemoryError, RecursionError):
-        raise InputError(f"»{text.strip()[:40]}« lässt sich nicht lesen ({what}). Erlaubt sind "
-                         "Zahlen, Texte in Anführungszeichen und Listen wie [3, 1, 4].") from None
-
-
-def read_list(text: str, what: str = "die Liste") -> list:
-    """»3, 2, 1« oder »[3, 2, 1]« oder »a b c« (Wörter) → Python-Liste."""
-    s = _clip((text or "").strip())
-    if not s:
-        raise InputError(f"Bitte {what} eingeben, zum Beispiel 3, 1, 4, 1, 5.")
-    if s[0] in "[(":
-        value = _literal(s, what)
-    else:
-        value = [_literal(x, what) if re.fullmatch(r"[-+]?\d+(\.\d+)?|['\"].*['\"]", x)
-                 else x for x in split_top(s.replace(";", ","))]
-    if not isinstance(value, (list, tuple)):
-        raise InputError(f"»{s[:40]}« ist keine Liste.")
-    return list(value)
-
-
-def read_kwargs(text: str) -> dict:
-    """»x=25, Liste=[3, 1, 2]« → {'x': 25, 'Liste': [3, 1, 2]}."""
-    out: dict = {}
-    for part in split_top(_clip(text or "")):
-        name, eq, value = part.partition("=")
-        name = name.strip()
-        if not eq or not re.fullmatch(r"[A-Za-z_]\w*", name):
-            raise InputError(f"Eingaben bitte als Name=Wert schreiben (etwa x=25 oder "
-                             f"Liste=[3, 1, 2], Element=2), nicht »{part[:30]}«.")
-        out[name] = _literal(value, f"Wert von {name}")
-    return out
-
-
-_BOOLS = {"1": True, "0": False, "true": True, "false": False, "wahr": True, "falsch": False,
-          "w": True, "f": False, "t": True}
-
-
-def read_assign(text: str) -> dict:
-    """»A=1, B=0« → {'A': True, 'B': False} (auch wahr/falsch, True/False)."""
-    out = {}
-    for part in split_top(_clip(text or "").replace(";", ",")):
-        name, eq, value = part.partition("=")
-        name, value = name.strip(), value.strip().lower()
-        if not eq or not re.fullmatch(r"[A-Za-z_]\w*", name) or value not in _BOOLS:
-            raise InputError(f"Belegungen bitte als A=1, B=0 schreiben (oder wahr/falsch), nicht »{part[:30]}«.")
-        out[name] = _BOOLS[value]
-    return out
-
-
-def read_universe(text: str, what: str = "das Universum"):
-    """
-    Universum aus Text: range(1, 10), 1..9, {1, 2, 3}, [a, b], N, Z, R, Q.
-    Gibt etwas zurück, das der Kern als Universum annimmt (range, Liste, Universum).
-    """
-    s = _clip((text or "").strip())
-    if not s:
-        raise InputError(f"Bitte {what} angeben, zum Beispiel range(1, 10) oder {{1, 2, 3}}.")
-    if s.replace("ℕ", "N").replace("ℤ", "Z").replace("ℝ", "R").replace("ℚ", "Q") in (
-            "N", "Z", "R", "Q", "N*"):
-        return dk.named_universe(s.replace("ℕ", "N").replace("ℤ", "Z").replace("ℝ", "R")
-                                 .replace("ℚ", "Q"))
-    m = re.fullmatch(r"range\(\s*(-?\d+)\s*(?:,\s*(-?\d+)\s*)?(?:,\s*(-?\d+)\s*)?\)", s)
-    if m:
-        nums = [int(g) for g in m.groups() if g is not None]
-        try:
-            return range(*nums)
-        except ValueError:
-            raise InputError("Bei range(a, b, Schritt) darf der Schritt nicht 0 sein.") from None
-    m = re.fullmatch(r"(-?\d+)\s*\.\.\.?\s*(-?\d+)", s)
-    if m:
-        return range(int(m.group(1)), int(m.group(2)) + 1)
-    if s[0] in "{[(" and s[-1] in "}])":
-        s = s[1:-1]
-    items = []
-    for x in split_top(s):
-        if re.fullmatch(r"[-+]?\d+", x):
-            items.append(int(x))
-        elif re.fullmatch(r"[-+]?\d*\.\d+", x):
-            items.append(float(x))
-        else:
-            items.append(x.strip("'\""))
-    if not items:
-        raise InputError(f"{what[0].upper() + what[1:]} ist leer. Schreibe zum Beispiel {{1, 2, 3}}.")
-    return items
-
-
-def read_universes(text: str, spec: str) -> dict:
-    """
-    »x: range(1, 4); y: {1, 2}« → {'x': range(1, 4), 'y': [1, 2]}. Ohne »name:«
-    gilt das Universum für alle Variablen der Quantorenfolge.
-    """
-    try:
-        prefix = dk.praedikate._parse_prefix(spec, {}, need_universe=False)  # ponytail: privat, aber die einzige Stelle, die Variablen zuverlässig liest
-    except ValueError as exc:
-        raise InputError(str(exc)) from None
-    names = [v for _, v, _ in prefix]
-    if not names:
-        raise InputError("Die Quantorenfolge ist leer. Schreibe etwa ∀x, ∃y oder ∀x ∃y.")
-    explicit = {n: u for _, n, u in prefix if u is not None}
-    out: dict = {}
-    pieces = split_top(_clip(text or ""), ";") if re.search(r"(^|;)\s*[A-Za-z_]\w*\s*:", text or "") else []
-    if pieces:
-        for piece in pieces:
-            name, _, rest = piece.partition(":")
-            out[name.strip()] = read_universe(rest, f"das Universum von {name.strip()}")
-    elif (text or "").strip():
-        uni = read_universe(text)
-        out = {n: uni for n in names}
-    for n in names:
-        if n in explicit:
-            out.setdefault(n, explicit[n])
-        if n not in out:
-            raise InputError(f"Für die Variable {n} fehlt das Universum. Schreibe zum Beispiel "
-                             f"»{n}: range(1, 10)« oder ein gemeinsames Universum für alle.")
-    return out
-
-
-def read_funcs(text: str, what: str = "die Funktionen") -> dict:
-    """Zeilen »A: n*log(n,2)« oder nur »n**2« → {'A': 'n*log(n,2)', …}."""
-    out: dict = {}
-    for k, line in enumerate(l.strip() for l in _clip(text or "").splitlines()):
-        if not line or line.startswith("#"):
-            continue
-        m = re.match(r"^\s*([A-Za-zÄÖÜäöü]\w{0,11}|[A-Za-z][²³]?)\s*[:=]\s*(.+)$", line)
-        if m and not re.match(r"^\s*(log|ln|sqrt|factorial|exp|floor|ceiling)\s*\(", line):
-            name, expr = m.group(1), m.group(2).strip()
-        else:
-            name, expr = chr(ord("A") + len(out)), line
-        if name in out:
-            raise InputError(f"Der Name {name} kommt zweimal vor.")
-        out[name] = expr
-    if not out:
-        raise InputError(f"Bitte {what} eingeben, eine pro Zeile, zum Beispiel »A: n*log(n,2)«.")
-    if len(out) > 8:
-        raise InputError("Es sind höchstens 8 Funktionen möglich.")
-    return out
-
-
-def read_formulas(text: str, what: str = "die Wissensbasis") -> list[str]:
-    """Eine Formel pro Zeile; Leerzeilen und Zeilen mit # werden übersprungen."""
-    lines = [l.strip() for l in _clip(text or "").replace(";", "\n").splitlines()]
-    out = [l for l in lines if l and not l.startswith("#")]
-    if not out:
-        raise InputError(f"Bitte {what} eingeben, eine Formel pro Zeile.")
-    return out
-
-
-def friendly_error(exc: BaseException) -> str:
-    """Macht aus einer Ausnahme einen Satz, den man lesen will."""
-    if isinstance(exc, InputError):
-        return str(exc)
-    if isinstance(exc, ZeroDivisionError):
-        return "Hier wird durch 0 geteilt. Die Rechnung ist so nicht definiert — andere Werte wählen."
-    if isinstance(exc, RecursionError):
-        return "Der Ausdruck ist zu verschachtelt: die Rechnung wurde abgebrochen."
-    if isinstance(exc, MemoryError):
-        return "Die Rechnung braucht zu viel Speicher. Bitte kleinere Werte wählen."
-    if isinstance(exc, SyntaxError):
-        return f"Das lässt sich nicht lesen (Syntaxfehler). {FORMULA_HELP}"
-    if isinstance(exc, NotImplementedError):
-        return "Das kann dmatkit für diese Eingabe nicht rechnen" + (f": {exc}" if str(exc) else ".")
-    if isinstance(exc, (ValueError, KeyError)) and str(exc):
-        return str(exc).strip("'\"")
-    return (f"Das hat nicht geklappt ({type(exc).__name__}: {exc}). Bitte die Eingabe prüfen — "
-            "ein einfacheres Beispiel hilft herauszufinden, was stört.")
-
-
-# ==========================================================================
-# Die neun Seiten als Daten: Felder, Rechnungen, Beispiele
-# ==========================================================================
-#
-# Jede Seite hat eine Liste von Rechnungen (»Actions«). Jede Rechnung nennt
-# ihre Eingabefelder; die Seite baut das Formular daraus selbst. Alle Eingaben
-# sind Text in einem Wörterbuch `p`, so lassen sie sich merken und im Test
-# direkt verwenden.
-
-@dataclass
-class Field:
-    key: str
-    caption: str
-    kind: str = "line"          # line | lines | code | choice | preset
-    default: str = ""
-    ph: str = ""                # Platzhalter
-    w: int = 0                  # > 0: kurzes Feld, steht mit Nachbarn in einer Zeile
-    options: tuple = ()         # choice: ((Wert, Beschriftung), …); preset: ((Name, {Feld: Wert}), …)
-    rows: int = 3
-    pv: str = ""                # »formula«: Live-Vorschau der gelesenen Formel
-    note: str = ""
-
-
-@dataclass
-class Action:
-    key: str
-    label: str
-    desc: str
-    fields: list
-    decimal: bool = False       # nur dann zeigt die Seite den Schalter Exakt/Dezimal
-
-
-def F(*a, **k) -> Field:
-    return Field(*a, **k)
-
-
-SET_OPS = (("∩", "∩"), ("∪", "∪"), ("\\", "∖"), ("komplement", "Aᶜ"))
-
-DATENTYPEN = [
-    Action("bool", "Boolescher Ausdruck", "Wahrheitswert Schritt für Schritt: not vor and vor or, Klammern zuerst",
-           [F("expr", "Ausdruck", default="False or True and False and True or False",
-              ph="False or True and False and True or False"),
-            F("env", "Belegung der Variablen (optional)", ph="A=1, B=0", w=0),
-            F("short", "Schreibweise", "choice", "short", options=(("short", "T / F"), ("long", "True / False")))]),
-    Action("intop", "Ganzzahl-Operation", "a + b, a − b, a · b, a // b, a % b mit Probe a = q·b + r",
-           [F("ia", "a", default="10", w=130), F("ib", "b", default="3", w=130),
-            F("iop", "Operation", "choice", "//", options=(("+", "+"), ("-", "−"), ("*", "·"),
-                                                        ("//", "//"), ("%", "%"), ("divmod", "beides")))]),
-    Action("base", "Zahl → Zahlsystem", "Dezimalzahl in Binär, Hex oder jede Basis 2 bis 36: Division mit Rest, Stellenwerttabelle",
-           [F("bn", "Dezimalzahl", default="25", w=170), F("bb", "Basis", default="2", w=80),
-            F("bw", "Stellen (optional)", default="", w=130),
-            F("bm", "Verfahren", "choice", "both", options=(("both", "beide"), ("division", "Division"),
-                                                           ("table", "Tabelle")))]),
-    Action("frombase", "Zahlsystem → Zahl", "Ziffernfolge zur Basis b in eine Dezimalzahl: Stellenwerte und Horner-Schema",
-           [F("ft", "Ziffern", default="11001", w=220), F("fb", "Basis", default="2", w=80)]),
-    Action("repeat", "Periodische Zahl → Bruch", "Kommazahl mit Periode in Klammern: zwei Zehnerpotenzen, subtrahieren",
-           [F("rt", "Zahl mit Periode", default="2.10(365)", ph="2.10(365)", w=220),
-            F("rb", "Basis", default="10", w=80)], decimal=True),
-    Action("fracbin", "Bruch → Binär", "Nachkommaanteil fortlaufend mal 2 nehmen; die Periode wird erkannt",
-           [F("xt", "Zahl oder Bruch", default="0.3", ph="0.3, 1/6 oder 35.2")]),
-    Action("ieee", "IEEE 754", "Zahl als float (32 Bit) oder double (64 Bit): Vorzeichen, Exponent, Mantisse",
-           [F("ix", "Zahl", default="35.2", ph="35.2 oder 0.00(10) (binär)"),
-            F("ibits", "Genauigkeit", "choice", "32", options=(("32", "32 Bit"), ("64", "64 Bit"))),
-            F("ibase", "Eingabe ist", "choice", "10", options=(("10", "Dezimal"), ("2", "Binär")))],
-           decimal=True),
-    Action("twos", "Zweierkomplement", "Ganze Zahl als Bitmuster fester Länge, auch rückwärts",
-           [F("tn", "Zahl oder Muster", default="-10", w=200), F("tbits", "Bit", default="8", w=80),
-            F("tdir", "Richtung", "choice", "fwd", options=(("fwd", "Zahl → Muster"), ("back", "Muster → Zahl")))]),
-    Action("setop", "Mengenoperation", "Durchschnitt, Vereinigung, Differenz, Komplement mit Tabelle »∈ A?, ∈ B?«",
-           [F("sa", "Menge A", default="{a, b, c}"), F("sop", "Operation", "choice", "∩", options=SET_OPS),
-            F("sb", "Menge B", default="{b, c, d}"),
-            F("su", "Grundmenge (nur für Aᶜ)", default="", ph="{a, b, c, d, e}")]),
-]
-
-LOGIK = [
-    Action("tt", "Wahrheitstabelle", "Spalte je Teilformel von innen nach aussen, Einstufung und Modelle",
-           [F("f", "Formel", default="(Q -> P) and not P", ph="(A or B) and not C", pv="formula"),
-            F("order", "Zeilenreihenfolge", "choice", "0", options=(("0", "0 zuerst"), ("1", "1 zuerst")))]),
-    Action("equiv", "Äquivalenz prüfen", "f ≡ g mit Wahrheitstabelle; sonst ein Gegenbeispiel",
-           [F("f", "Formel f", default="P -> (Q | R)", pv="formula"),
-            F("g", "Formel g", default="Q | (~P | R)", pv="formula")]),
-    Action("impl", "Implikation prüfen", "Gilt f ⇒ g in jeder Zeile? Mit Umkehrung und Kontraposition",
-           [F("f", "Formel f", default="P -> (Q | R)", pv="formula"),
-            F("g", "Formel g", default="Q | (~P | R)", pv="formula")]),
-    Action("simplify", "Vereinfachen", "Mit den Rechengesetzen, jeder Schritt mit Namen des Gesetzes",
-           [F("f", "Formel", default="(~(~P | ~Q) & (P -> Q)) -> P", pv="formula")]),
-    Action("nf", "Normalformen", "Kanonische DNF (Minterme) oder KNF (Maxterme) aus der Wahrheitstabelle",
-           [F("f", "Formel", default="A xor B", pv="formula"),
-            F("nfkind", "Normalform", "choice", "dnf", options=(("dnf", "DNF"), ("knf", "KNF")))]),
-    Action("tree", "Syntaxbaum", "Aufbau einer Formel oder eines Terms wie 2*x+y als Baum",
-           [F("expr", "Formel oder Term", default="((A -> B) & ~B) <-> ~A", ph="2*x + y"),
-            F("tkind", "Art", "choice", "auto", options=(("auto", "automatisch"), ("formula", "Formel"),
-                                                         ("term", "Term")))]),
-]
-
-QUANT_NOTE = ("Universum: range(1, 10), 1..9, {1, 2, 3}, N, Z. Bei mehreren Variablen "
-              "»x: range(1, 4); y: {1, 2}«.")
-
-PRAEDIKATE = [
-    Action("quant", "Quantor auswerten", "∀ und ∃ (auch Folgen wie ∀x ∃y) über einem endlichen Universum",
-           [F("qs", "Quantoren", default="∀x", ph="∀x   oder   ∃x   oder   ∀x ∃y", w=0),
-            F("qp", "Prädikat P", default="x % 2 == 0", ph="x % 2 == 0"),
-            F("qu", "Universum", default="range(1, 10)", ph="range(1, 10)", note=QUANT_NOTE)]),
-    Action("list", "Duplikat in Liste", "∃i ∃j: i ≠ j ∧ a[i] = a[j] — und das Gegenteil, alle verschieden",
-           [F("la", "Liste a", default="3, 2, 1, 1, 4, 4, 2, 3, 1", ph="3, 2, 1, 1, 4"),
-            F("lm", "Frage", "choice", "dup", options=(("dup", "Doppelt vorhanden?"), ("distinct", "Alle verschieden?"))),
-            F("lo", "Positionen", "choice", "1", options=(("1", "ab 1"), ("0", "ab 0")))]),
-    Action("negq", "Quantor negieren", "¬∀ ≡ ∃¬ und ¬∃ ≡ ∀¬ an einem Prädikat, mit Gegenprobe",
-           [F("qs", "Quantoren", default="∀x", ph="∀x   oder   ∃x ∀y"),
-            F("qp", "Prädikat P", default="x % 2 == 0", ph="x % 2 == 0"),
-            F("qu", "Universum", default="range(1, 10)", note=QUANT_NOTE)]),
-    Action("negf", "Formel negieren", "Gegenteil einer Formel bilden, Negation hinter alle Quantoren schieben",
-           [F("nfo", "Formel", default="∀x ∈ N: ∃y ∈ N: x > y",
-              ph="∀x ∈ N: ∃y ∈ N: x > y", note="Quantoren ∀ ∃ mit »∈ Menge«, dazu ∧ ∨ ¬ → und Vergleiche."),
-            F("nsimp", "Vergleiche", "choice", "1", options=(("1", "x ≥ y schreiben"), ("0", "¬(x < y) lassen")))]),
-]
-
-KALKUEL = [
-    Action("entails", "Folgerung WB ⊨ Q", "Mit Wahrheitstabelle, Deduktionstheorem und Widerspruchsbeweis",
-           [F("wb", "Wissensbasis (eine Formel pro Zeile)", "lines", "A -> B\nA", rows=4),
-            F("q", "Anfrage Q", default="B", pv="formula"),
-            F("em", "Methode", "choice", "all", options=(("all", "alle drei"), ("table", "Tabelle"),
-                                                       ("deduction", "Deduktion"), ("contradiction", "Widerspruch")))]),
-    Action("res", "Resolution", "KNF, negierte Anfrage, Resolventen bis zur leeren Klausel □",
-           [F("wb", "Wissensbasis (eine Formel pro Zeile)", "lines", "A -> B\nA", rows=4),
-            F("q", "Anfrage Q", default="B", pv="formula")]),
-    Action("cnf", "KNF-Umformung", "Äquivalenz und Implikation auflösen, De Morgan, Distributivgesetz",
-           [F("cf", "Formel", default="(A or B) -> (C and D)", pv="formula")]),
-    Action("derive", "Ableitung WB ⊢ Q", "Schlussregeln: Modus ponens, tollens, Syllogismen, Resolution",
-           [F("wb", "Wissensbasis (eine Formel pro Zeile)", "lines", "A -> B\nA", rows=4),
-            F("q", "Anfrage Q", default="B", pv="formula")]),
-]
-
-#: Vorbefüllung des Code-Feldes: (Name, {Feld: Wert}); die Referenzalgorithmen kommen aus dem Kern.
-REF_INPUTS = {
-    "decToBin": "x=25", "linearSearch": "Liste=[3, 1, 4, 1, 5], Element=9",
-    "selectionSort": "Liste=[5, 2, 4, 1, 3]", "insertionSort": "Liste=[5, 2, 4, 1, 3]",
-    "bubbleSort": "Liste=[5, 2, 4, 1, 3]", "binarySearch": "Liste=[1, 3, 5, 7, 9, 11, 13], Element=7",
-    "nestedLoops": "n=5"}
-OWN_CODE = ("def summe(n):\n    s = 0\n    for i in range(1, n + 1):\n        s = s + i\n    return s")
-
-
-def _presets() -> tuple:
-    out = []
-    for name in dk.reference_algorithms():
-        out.append((name, {"code": dk.reference_code(name), "cin": REF_INPUTS.get(name, ""), "cfn": ""}))
-    out.append(("Eigenes Beispiel: Summe 1 … n", {"code": OWN_CODE, "cin": "n=10", "cfn": ""}))
-    return tuple(out)
-
-
-FUNCS_SERIE5 = "A: n*log(n,2)\nB: n**2\nC: factorial(n)"
-CODE_FIELD = F("code", "Code (Python-Teilmenge)", "code", dk.reference_code("decToBin"), rows=9,
-               note="Zählregeln der Vorlesung; erlaubt sind def, for, while, if, Zuweisungen, Rechnen, Listen.")
-
-ALGORITHMEN = [
-    Action("count", "Schritte zählen", "Rechenschritte eines Programms nach den Zählregeln, Zeile für Zeile",
-           [F("_ref", "Referenzalgorithmus laden", "preset", options=_presets()), CODE_FIELD,
-            F("cin", "Eingaben", default="x=25", ph="x=25   oder   Liste=[3, 1, 2], Element=2"),
-            F("cfn", "Funktion (optional)", default="", ph="Name der aufgerufenen Funktion", w=0),
-            F("cbr", "if-Zählung", "choice", "actual", options=(("actual", "tatsächlich"), ("max", "teurer Zweig")))]),
-    Action("case", "Worst / Best Case", "Grösste oder kleinste Schrittzahl über alle Eingaben der Grösse n, als Formel",
-           [F("_ref", "Referenzalgorithmus laden", "preset", options=_presets()), CODE_FIELD,
-            F("cn", "n-Werte (optional)", default="", ph="z. B. 1, 2, 3, 4, 5, 6, 7, 8"),
-            F("ckind", "Fall", "choice", "worst", options=(("worst", "Worst Case"), ("best", "Best Case")))]),
-    Action("growth", "Wachstum vergleichen", "Tabelle der Schrittzahlen mehrerer Funktionen und ihre Rangfolge",
-           [F("gf", "Funktionen (eine pro Zeile)", "lines", FUNCS_SERIE5, rows=4,
-              note="Namen n, log(n,2), ln, sqrt, factorial, exp, floor, ceiling; Potenz mit ** oder ^."),
-            F("gn", "n-Werte", default="5, 10, 20, 50, 100", ph="5, 10, 20, 50"),
-            F("gr", "Logarithmen", "choice", "none", options=(("none", "exakt"), ("ceil", "aufrunden"))),
-            F("gt", "Zeit pro Schritt in s (optional)", default="", ph="1e-9", w=170)], decimal=True),
-    Action("maxn", "Grösstes n", "Grösste Eingabe, die in einer Frist noch berechnet wird (z. B. 1 Minute)",
-           [F("mf", "Funktionen (eine pro Zeile)", "lines", FUNCS_SERIE5, rows=4),
-            F("mt", "Zeitlimit in Sekunden", default="60", w=170),
-            F("ms", "Schritte pro Sekunde", default="1e9", w=170)], decimal=True),
-    Action("landau", "Landau-Symbole", "f ∈ O(g), Ω(g) oder Θ(g) mit Zeugen C, c und x₀",
-           [F("lf", "f(x)", default="4*x**5 + 15*x**3 - 10*x**2 - 8"),
-            F("lg", "g(x)", default="x**6"),
-            F("lr", "Symbol", "choice", "O", options=(("O", "O"), ("Omega", "Ω"), ("Theta", "Θ")))]),
-]
-
-
-REKURSION = [
-    Action("tree", "Rekursionsbaum", "Aufrufe von summe, Fakultät, mergeSort oder Türme von Hanoi als Baum, mit Rückgabewerten",
-           [F("ralg", "Algorithmus", "choice", "mergeSort", options=(("summe", "summe(n)"), ("fakultaet", "Fakultät n!"),
-                                                                   ("mergeSort", "mergeSort(Liste)"), ("hanoi", "Türme von Hanoi"))),
-            F("rarg", "Eingabe", default="4, 6, 5, 1, 7, 4, 3, 1", ph="n  oder  Liste: 4, 6, 5, 1",
-              note="summe, Fakultät: n bis 12. Hanoi: n bis 7. mergeSort: Liste mit höchstens 32 ganzen Zahlen.")]),
-    Action("master", "Master-Satz", "T(n) = a·T(n/b) + c·nᵏ: Rekursionsbaum je Ebene, dann Θ(n^log_b a), Θ(nᵏ log n) oder Θ(nᵏ)",
-           [F("ma", "a (Teilprobleme)", default="2", w=130), F("mb", "b (Teilung n/b)", default="2", w=130),
-            F("mk", "k (Zerlegen: nᵏ)", default="1", w=130), F("mc", "c", default="1", w=100)]),
-    Action("linrec", "Lineare Rekursion", "T(n) = c₁·T(n−1) + c₂·T(n−2) + F(n): charakteristische Gleichung, Ansatz, Konstanten",
-           [F("lc", "Koeffizienten c₁, c₂", default="6, -9", ph="5   oder   6, -9", w=0),
-            F("lF", "F(n) (0 = homogen)", default="0", ph="0   oder   2**n   oder   7*n"),
-            F("li", "Anfangswerte", default="T(0)=1, T(1)=6", ph="T(0)=1, T(1)=6")]),
-]
-
-
-INDUKTION = [
-    Action("sum", "Summenformel", "Σ term(i) = Formel(n) mit schwacher Induktion beweisen: Verankerung, Schritt, Probe",
-           [F("ut", "Summand in i", default="2*i - 1", ph="s + i*d   oder   i**2"),
-            F("uc", "Formel des Algorithmus in n", default="n**2", ph="n*(n+1)/2"),
-            F("uf", "i von", default="1", w=110), F("ul", "i bis", default="n", w=110, ph="n   oder   n-1"),
-            F("u0", "Start n₀", default="1", w=110)]),
-    Action("loop", "while-Schleife terminiert nie", "aⁿ mod m liegt immer in einer Menge, oder m teilt aⁿ − bⁿ (Serie 7, Aufgaben 5 bis 7)",
-           [F("lk", "Art", "choice", "residue", options=(("residue", "aⁿ mod m ∈ Menge"), ("divisible", "m teilt aⁿ − bⁿ"))),
-            F("la", "a", default="9", w=100), F("lb", "b (nur Teilbarkeit)", default="3", w=140), F("lm", "m", default="10", w=100),
-            F("lr", "Erlaubte Reste", default="1, 9", ph="1, 9")]),
-    Action("tile", "Parkettierung", "2ⁿ × 2ⁿ-Brett mit Winkel-Fliesen, ein Feld bleibt frei (Aufgabe 8)",
-           [F("tn", "n (Brett 2ⁿ × 2ⁿ)", default="3", w=140), F("tr", "Loch: Zeile", default="5", w=110), F("tc", "Loch: Spalte", default="2", w=110)]),
-    Action("coins", "Münzen", "n Franken als 2a + 5b, starke Induktion (Aufgabe 10)", [F("cn", "n (ab 4)", default="11")]),
-    Action("quick", "quickSort", "Aufrufe mit Pivot, L und R; Korrektheit mit starker Induktion (Aufgabe 11)",
-           [F("qa", "Liste", default="4, 6, 5, 1, 7, 4, 3, 1", ph="4, 6, 5, 1"),
-            F("qp", "Pivot", "choice", "first", options=(("first", "erstes"), ("middle", "mittleres"), ("last", "letztes"), ("random", "zufällig")))]),
-]
-
-ZAEHLEN = [
-    Action("rule", "Zählregel", "Summen-, Produkt-, Zuordnungs- oder Gegenteilregel",
-           [F("zr", "Regel", "choice", "product", options=(("sum", "Summenregel"), ("product", "Produktregel"), ("assign", "Zuordnungsregel"), ("compl", "Gegenteil zählen"))),
-            F("zs", "Grössen", default="62, 62, 62", ph="Summe/Produkt: 3, 2   Zuordnung: |A|, k   Gegenteil: alle, unerwünscht")]),
-    Action("fund", "Sechs Zählprobleme", "Permutation, Variation, Kombination, mit und ohne Wiederholungen",
-           [F("fk", "Problem", "choice", "comb", options=(("perm", "Permutation (n!)"), ("permrep", "Permutation mit Wiederholungen"), ("var", "Variation"), ("comb", "Kombination"))),
-            F("fn", "n", default="5", w=100), F("fk2", "k", default="3", w=100),
-            F("fr", "mit Wiederholungen?", "choice", "nein", options=(("nein", "ohne"), ("ja", "mit")), w=170),
-            F("fs", "Wiederholungen s₁, s₂, …", default="3, 1, 1", ph="nur Permutation mit Wiederholungen")]),
-    Action("bits", "Bitwörter", "Länge n mit genau oder höchstens k Einsen (Aufgaben 1 bis 3, 13)",
-           [F("bn", "n", default="8", w=100), F("bk", "k (leer = alle)", default="2", w=140),
-            F("bm", "Einsen", "choice", "genau", options=(("genau", "genau k"), ("hoechstens", "höchstens k")), w=170)]),
-    Action("surj", "Verteilung ohne leeres Fach", "n verschiedene Objekte auf m Fächer, jedes belegt (Aufgabe 19 c)",
-           [F("sn", "n Objekte", default="9", w=120), F("sm", "m Fächer", default="3", w=120)]),
-    Action("grid", "Gitterwege", "Kürzeste Wege im Gitter, optional über einen Punkt (Aufgabe 20)",
-           [F("gr", "nach rechts", default="6", w=110), F("gu", "nach oben", default="4", w=110),
-            F("gv", "über Punkt (r, u)", default="2, 2", ph="leer = ohne", w=150)]),
-    Action("ip", "IPv4-Teilnetz", "Netzname, Broadcast und Hosts (Aufgabe 22)", [F("ipc", "Adresse/Präfix", default="191.0.13.143/26")]),
-]
-
-ZAEHLKOMPLEX = [
-    Action("ie", "Inklusion/Exklusion", "Vereinigung mehrerer Mengen: Summe + Inklusion − Exklusion (Aufgabe 1)",
-           [F("im", "Mengen, mit ; getrennt", default="1, 4, 5, 7; 2, 4, 6, 7; 3, 5, 6, 7", ph="Elemente mit Komma, Mengen mit Strichpunkt")]),
-    Action("div", "Teilbare Zahlen", "Zahlen von 1 bis n, teilbar durch einen der Teiler (Aufgaben 2 bis 4)",
-           [F("dl", "bis n", default="100000", w=140), F("dd", "Teiler", default="2, 3, 5, 7", ph="2, 3, 5, 7")]),
-    Action("sieve", "Siebformel", "Vertauschungen mit festem Platz (Aufgabe 5) oder Aufträge mit freiem Drucker (Aufgabe 6)",
-           [F("sk", "Problem", "choice", "fixed", options=(("fixed", "Vertauschung mit festem Platz"), ("unused", "Verteilung mit freiem Fach")), w=250),
-            F("sn", "n (Buchstaben/Aufträge)", default="8", w=170), F("sm", "m (Fächer, nur Verteilung)", default="5", w=190)]),
-    Action("rec", "Zählen mit Rekursion", "s(n) über eine Rekursionsbeziehung (Aufgaben 7 bis 11)",
-           [F("rp", "Problem", "choice", "no00", options=(("no00", "keine zwei Nullen nebeneinander"), ("even_zeros", "Ziffern, gerade Anzahl Nullen"),
-                                                          ("no000", "keine drei Nullen nebeneinander"), ("contains01", "enthält das Muster 01"),
-                                                          ("stairs", "Treppe, 1 oder 2 Stufen"))),
-            F("rn", "n", default="8", w=100)]),
-    Action("gf", "Erzeugende Funktion", "Anzahl Lösungen von x₁ + … + xₙ = Summe mit Einschränkungen (Aufgaben 12, 13)",
-           [F("gm", "Erlaubte Werte je Variable", default="2, 3, 4; 3, 4; 4, 5", ph="Strichpunkt trennt Variablen, 1..6 steht für 1 bis 6"),
-            F("gt", "Summe", default="11", w=100)]),
-    Action("coins", "Münzen", "Betrag mit Münzen bezahlen oder einwerfen, mit erzeugender Funktion (Aufgabe 14)",
-           [F("cm", "Münzen", default="1, 2, 5", w=160), F("ct", "Betrag", default="15", w=100),
-            F("co", "Zählweise", "choice", "nein", options=(("nein", "bezahlen (ohne Reihenfolge)"), ("ja", "der Reihe nach einwerfen")), w=240)]),
-]
-
-
-@dataclass
-class PageSpec:
-    key: str
-    title: str
-    tab: str
-    lede: str
-    actions: list
-    examples: list
-    help: str = ""
-
-
-def _ex(name, action, **p):
-    return (name, dict(action=action, **p))
-
-
-EX_DATENTYPEN = [
-    _ex("Serie 1·1a: False or True and False and True or False", "bool"),
-    _ex("Serie 1·1d: not(not True or not(False and not True)) or False", "bool",
-        expr="not(not True or not(False and not True)) or False"),
-    _ex("Mit Variablen: A and not B, A = 1, B = 0", "bool", expr="A and not B", env="A=1, B=0"),
-    _ex("10 // 3 (mit Probe)", "intop", ia="10", ib="3", iop="//"),
-    _ex("−7 // 2 (Rest ist nie negativ)", "intop", ia="-7", ib="2", iop="//"),
-    _ex("10 % 3", "intop", ia="10", ib="3", iop="%"),
-    _ex("17 : 5 mit Quotient und Rest", "intop", ia="17", ib="5", iop="divmod"),
-    _ex("409 in Binär", "base", bn="409", bb="2"),
-    _ex("25 in Binär, 8 Stellen", "base", bn="25", bb="2", bw="8"),
-    _ex("255 in Hex (Basis 16)", "base", bn="255", bb="16"),
-    _ex("(11001)₂ → Dezimal", "frombase", ft="11001", fb="2"),
-    _ex("FF (Basis 16) → Dezimal", "frombase", ft="FF", fb="16"),
-    _ex("Serie 1·3: 2.10(365) → Bruch", "repeat", rt="2.10(365)"),
-    _ex("14.2(51) → Bruch", "repeat", rt="14.2(51)"),
-    _ex("14.05 → Bruch", "repeat", rt="14.05"),
-    _ex("Lerngerüst: 0.173(15) → Bruch", "repeat", rt="0.173(15)"),
-    _ex("Binär: 0.0(1001) → Bruch (Basis 2)", "repeat", rt="0.0(1001)", rb="2"),
-    _ex("0.625 → Binär", "fracbin", xt="0.625"),
-    _ex("0.3 → Binär (Periode)", "fracbin", xt="0.3"),
-    _ex("0.1 → Binär", "fracbin", xt="0.1"),
-    _ex("35.2 → Binär", "fracbin", xt="35.2"),
-    _ex("Serie 1·5a: 0.00(10) binär als float", "ieee", ix="0.00(10)", ibits="32", ibase="2"),
-    _ex("Serie 1·5b: 35.2 als float", "ieee", ix="35.2", ibits="32", ibase="10"),
-    _ex("35.2 als double (64 Bit)", "ieee", ix="35.2", ibits="64", ibase="10"),
-    _ex("Lerngerüst: 0.0(110) binär als float", "ieee", ix="0.0(110)", ibits="32", ibase="2"),
-    _ex("−10 im Zweierkomplement (8 Bit)", "twos", tn="-10", tbits="8", tdir="fwd"),
-    _ex("5 im Zweierkomplement (8 Bit)", "twos", tn="5", tbits="8", tdir="fwd"),
-    _ex("11110110 → Zahl (8 Bit)", "twos", tn="11110110", tbits="8", tdir="back"),
-    _ex("{a,b,c} ∩ {b,c,d}", "setop", sa="{a, b, c}", sop="∩", sb="{b, c, d}", su=""),
-    _ex("{a,b,c} ∪ {b,c,d}", "setop", sa="{a, b, c}", sop="∪", sb="{b, c, d}", su=""),
-    _ex("{a,b,c} ∖ {b,c,d}", "setop", sa="{a, b, c}", sop="\\", sb="{b, c, d}", su=""),
-    _ex("Komplement von {a,b} in {a,b,c,d,e}", "setop", sa="{a, b}", sop="komplement", sb="", su="{a, b, c, d, e}"),
-]
-
-EX_LOGIK = [
-    _ex("(Q → P) ∧ ¬P", "tt", f="(Q -> P) and not P"),
-    _ex("(A ∨ B) ∧ ¬C", "tt", f="(A or B) and not C"),
-    _ex("A xor (B or C)", "tt", f="A xor (B or C)"),
-    _ex("Tautologie: A ∨ ¬A", "tt", f="A or not A"),
-    _ex("Serie 2·4: P → (Q ∨ R) ≡ Q ∨ (¬P ∨ R)", "equiv", f="P -> (Q | R)", g="Q | (~P | R)"),
-    _ex("Nicht äquivalent: P → (Q ∨ R) und (Q ∧ ¬R) → P", "equiv", f="P -> (Q | R)", g="(Q & ~R) -> P"),
-    _ex("Kontraposition: A → B ≡ ¬B → ¬A", "equiv", f="A -> B", g="not B -> not A"),
-    _ex("Implikation: A ∧ B ⇒ A", "impl", f="A and B", g="A"),
-    _ex("Vorlesung: (¬(¬P ∨ ¬Q) ∧ (P → Q)) → P", "simplify", f="(~(~P | ~Q) & (P -> Q)) -> P"),
-    _ex("Absorption: A ∨ (A ∧ B)", "simplify", f="A or (A and B)"),
-    _ex("De Morgan: ¬(A ∧ B) ∨ A", "simplify", f="not (A and B) or A"),
-    _ex("DNF von A xor B", "nf", f="A xor B", nfkind="dnf"),
-    _ex("KNF von A ↔ B", "nf", f="A <-> B", nfkind="knf"),
-    _ex("Syntaxbaum ((A→B) ∧ ¬B) ↔ ¬A", "tree", expr="((A -> B) & ~B) <-> ~A", tkind="auto"),
-    _ex("Syntaxbaum (P ∨ Q) → R ↔ (P→R) ∧ (Q→R)", "tree", expr="(P | Q) -> R <-> (P -> R) & (Q -> R)", tkind="auto"),
-    _ex("Syntaxbaum des Terms 2·x + y", "tree", expr="2*x + y", tkind="auto"),
-]
-
-EX_PRAEDIKATE = [
-    _ex("∀x gerade, x ∈ 1 … 9", "quant", qs="∀x", qp="x % 2 == 0", qu="range(1, 10)"),
-    _ex("∃x gerade, x ∈ 1 … 9", "quant", qs="∃x", qp="x % 2 == 0", qu="range(1, 10)"),
-    _ex("∀x: x < 10, x ∈ 1 … 9", "quant", qs="∀x", qp="x < 10", qu="range(1, 10)"),
-    _ex("∃x: x² = 49", "quant", qs="∃x", qp="x*x == 49", qu="range(0, 12)"),
-    _ex("∀x ∃y: x < y über 1 … 3", "quant", qs="∀x ∃y", qp="x < y", qu="x: range(1, 4); y: range(1, 4)"),
-    _ex("∃x ∀y: x ≤ y über 1 … 3", "quant", qs="∃x ∀y", qp="x <= y", qu="x: range(1, 4); y: range(1, 4)"),
-    _ex("Liste 3 2 1 1 4 4 2 3 1: Duplikat?", "list", la="3, 2, 1, 1, 4, 4, 2, 3, 1", lm="dup"),
-    _ex("Liste 3 2 1 4: alle verschieden?", "list", la="3, 2, 1, 4", lm="distinct"),
-    _ex("Liste 3 2 1 3: alle verschieden?", "list", la="3, 2, 1, 3", lm="distinct"),
-    _ex("¬∀x gerade ≡ ∃x ¬gerade", "negq", qs="∀x", qp="x % 2 == 0", qu="range(10)"),
-    _ex("¬∃x ∀y: x ≤ y", "negq", qs="∃x ∀y", qp="x <= y", qu="x: range(1, 4); y: range(1, 4)"),
-    _ex("Negation von ∀x ∈ N: ∃y ∈ N: x > y", "negf", nfo="∀x ∈ N: ∃y ∈ N: x > y"),
-    _ex("Serie 3·7: ∀u ∃a ∀f: Freund(u,f) → Geladen(f,a)", "negf",
-        nfo="∀u ∈ U: ∃a ∈ A: ∀f ∈ U: (Freund(u, f) → Geladen(f, a))"),
-]
-
-EX_KALKUEL = [
-    _ex("A → B und A ⊨ B", "entails", wb="A -> B\nA", q="B"),
-    _ex("Vorlesung: (A ∨ B) ∧ (C ∨ (¬B ∧ ¬A) ∨ B) ⊨ A ∨ B", "entails",
-        wb="(A or B) and (C or (not B and not A) or B)", q="A or B"),
-    _ex("A ∨ B ⊭ A (Gegenbeispiel)", "entails", wb="A or B", q="A"),
-    _ex("Serie 4·5: (S ∨ N) ∧ ¬S ∧ (P ∨ N) ∧ (¬N ∨ P) ⊨ ¬S ∧ N ∧ P", "res",
-        wb="(S or N) and not S and (P or N) and (not N or P)", q="not S and N and P"),
-    _ex("Resolution: A → B, B → C ⊨ A → C", "res", wb="A -> B\nB -> C", q="A -> C"),
-    _ex("Resolution: A ∨ B ⊭ A", "res", wb="A or B", q="A"),
-    _ex("Serie 4·4: KNF von (A ∨ B) → (C ∧ D)", "cnf", cf="(A or B) -> (C and D)"),
-    _ex("KNF von A ↔ B", "cnf", cf="A <-> B"),
-    _ex("Ableitung: (A ∨ B) ∧ (B → C) ⊢ A ∨ C", "derive", wb="(A or B) and (B -> C)", q="A or C"),
-    _ex("Modus ponens: p → q, p ⊢ q", "derive", wb="p -> q\np", q="q"),
-]
-
-EX_ALGORITHMEN = [
-    _ex("decToBin(25): 3 + 7·5 + 1 Schritte", "count", code=dk.reference_code("decToBin"), cin="x=25", cfn="", cbr="actual"),
-    _ex("linearSearch: Element nicht vorhanden (2n + 1)", "count", code=dk.reference_code("linearSearch"),
-        cin=REF_INPUTS["linearSearch"], cfn="", cbr="actual"),
-    _ex("selectionSort einer 5er-Liste", "count", code=dk.reference_code("selectionSort"),
-        cin=REF_INPUTS["selectionSort"], cfn="", cbr="actual"),
-    _ex("Eigenes Programm: Summe 1 … 10", "count", code=OWN_CODE, cin="n=10", cfn="", cbr="actual"),
-    _ex("Worst Case insertionSort", "case", code=dk.reference_code("insertionSort"), cn="", ckind="worst"),
-    _ex("Worst Case decToBin", "case", code=dk.reference_code("decToBin"), cn="", ckind="worst"),
-    _ex("Best Case linearSearch", "case", code=dk.reference_code("linearSearch"), cn="", ckind="best"),
-    _ex("Serie 5·1: A, B, C bei n = 5 (aufgerundet)", "growth", gf=FUNCS_SERIE5, gn="5", gr="ceil", gt=""),
-    _ex("Wachstum bei n = 5 … 100 (exakt)", "growth", gf=FUNCS_SERIE5, gn="5, 10, 20, 50, 100", gr="none", gt="1e-9"),
-    _ex("Serie 5·1: grösstes n in 1 Minute (10⁹ Schritte/s)", "maxn", mf=FUNCS_SERIE5, mt="60", ms="1e9"),
-    _ex("Nur n² in einer Stunde", "maxn", mf="n**2", mt="3600", ms="1e9"),
-    _ex("4x⁵ + 15x³ − 10x² − 8 ∈ O(x⁶)", "landau", lf="4*x**5 + 15*x**3 - 10*x**2 - 8", lg="x**6", lr="O"),
-    _ex("5x² − 2x + 8 ∈ Θ(x²)", "landau", lf="5*x**2 - 2*x + 8", lg="x**2", lr="Theta"),
-    _ex("x³ ∉ O(x²)", "landau", lf="x**3", lg="x**2", lr="O"),
-]
-
-EX_REKURSION = [
-    _ex("Serie 6·1: summe(5), Rekursionsbaum", "tree", ralg="summe", rarg="5"),
-    _ex("Serie 6·1: Fakultät 5", "tree", ralg="fakultaet", rarg="5"),
-    _ex("Serie 6·2: mergeSort [4, 6, 5, 1, 7, 4, 3, 1]", "tree", ralg="mergeSort", rarg="4, 6, 5, 1, 7, 4, 3, 1"),
-    _ex("Serie 6·3: Türme von Hanoi, n = 3", "tree", ralg="hanoi", rarg="3"),
-    _ex("Serie 6·5: TA(n) = 2·T(n/2) + 1", "master", ma="2", mb="2", mk="0", mc="1"),
-    _ex("Serie 6·5: TB(n) = 2·T(n/2) + n (mergeSort)", "master", ma="2", mb="2", mk="1", mc="1"),
-    _ex("Serie 6·5: TC(n) = 2·T(n/2) + n²", "master", ma="2", mb="2", mk="2", mc="1"),
-    _ex("Serie 6·7a: 4·T(n/3) + n²", "master", ma="4", mb="3", mk="2", mc="1"),
-    _ex("Serie 6·7c: 16·T(n/4) + n²", "master", ma="16", mb="4", mk="2", mc="1"),
-    _ex("Serie 6·7d: 4·T(n/2) + 1", "master", ma="4", mb="2", mk="0", mc="1"),
-    _ex("Serie 6·8a: T(n) = 5·T(n−1), T(0) = 4", "linrec", lc="5", lF="0", li="T(0)=4"),
-    _ex("Serie 6·8b: T(n) = 6·T(n−1) − 9·T(n−2)", "linrec", lc="6, -9", lF="0", li="T(0)=1, T(1)=6"),
-    _ex("Serie 6·8c: T(n) = T(n−1) + 2·T(n−2)", "linrec", lc="1, 2", lF="0", li="T(0)=2, T(1)=7"),
-    _ex("Serie 6·8d: T(n) = 3·T(n−1) + 2ⁿ, T(1) = 3", "linrec", lc="3", lF="2**n", li="T(1)=3"),
-    _ex("Serie 6·8e: T(n) = 5·T(n−1) − 6·T(n−2) + 7n", "linrec", lc="5, -6", lF="7*n", li="T(0)=1, T(1)=15"),
-    _ex("Hanoi: T(n) = 2·T(n−1) + 1", "linrec", lc="2", lF="1", li="T(1)=1"),
-]
-
-EX_INDUKTION = [
-    _ex("Serie 7·1: s + (s+d) + … mit summe(s, n, d)", "sum", ut="s + i*d", uc="n*s + n*(n-1)/2*d", uf="0", ul="n-1", u0="1"),
-    _ex("Serie 7·2: geometrische Summe", "sum", ut="s*q**i", uc="s*(q**n - 1)/(q - 1)", uf="0", ul="n-1", u0="1"),
-    _ex("Serie 7·3: Summe der Quadratzahlen", "sum", ut="i**2", uc="n*(n+1)*(2*n+1)/6", uf="1", ul="n", u0="1"),
-    _ex("Serie 7·4: Summe der ungeraden Zahlen", "sum", ut="2*i - 1", uc="n**2", uf="1", ul="n", u0="1"),
-    _ex("Serie 7·5: 5 teilt 8ⁿ − 3ⁿ", "loop", lk="divisible", la="8", lb="3", lm="5", lr="1"),
-    _ex("Serie 7·6: 9ⁿ mod 10 ∈ {1, 9}", "loop", lk="residue", la="9", lb="3", lm="10", lr="1, 9"),
-    _ex("Serie 7·7: 2ⁿ mod 7 ∈ {1, 2, 4}", "loop", lk="residue", la="2", lb="3", lm="7", lr="1, 2, 4"),
-    _ex("Serie 7·8: Parkettierung 8 × 8", "tile", tn="3", tr="5", tc="2"),
-    _ex("Serie 7·10: 11 Franken", "coins", cn="11"),
-    _ex("Serie 7·11: quickSort [4, 6, 5, 1, 7, 4, 3, 1]", "quick", qa="4, 6, 5, 1, 7, 4, 3, 1", qp="first"),
-]
-
-EX_ZAEHLEN = [
-    _ex("Serie 8·1: 8-Bit-Worte mit genau 2 Einsen", "bits", bn="8", bk="2", bm="genau"),
-    _ex("Serie 8·4: URLs der Länge 7", "rule", zr="product", zs="62, 62, 62, 62, 62, 62, 62"),
-    _ex("Serie 8·7: Handshakes (1000·999 / 2)", "rule", zr="assign", zs="999000, 2"),
-    _ex("Serie 8·10: 42 Threads auf 4 Prozessoren", "fund", fk="comb", fn="4", fk2="42", fr="ja"),
-    _ex("Serie 8·12a: Warteschlangen", "fund", fk="permrep", fn="29", fk2="0", fr="nein", fs="5, 9, 5, 3, 7"),
-    _ex("Serie 8·13: 32 Bit mit höchstens 8 Einsen", "bits", bn="32", bk="8", bm="hoechstens"),
-    _ex("Serie 8·16: 6 Worte auf 9 Register", "fund", fk="var", fn="9", fk2="6", fr="nein"),
-    _ex("Serie 8·19c: 9 Programme auf 3 Rechner", "surj", sn="9", sm="3"),
-    _ex("Serie 8·20b: Wege über C", "grid", gr="6", gu="4", gv="2, 2"),
-    _ex("Serie 8·22: 191.0.13.143/26", "ip", ipc="191.0.13.143/26"),
-]
-EX_ZAEHLKOMPLEX = [
-    _ex("Serie 9·1: vier Mengen, {1, …, 15}", "ie", im="1, 5, 6, 7, 11, 12, 13, 15; 2, 5, 8, 9, 11, 12, 14, 15; 3, 6, 8, 10, 11, 13, 14, 15; 4, 7, 9, 10, 12, 13, 14, 15"),
-    _ex("Seite 2: drei Mengen, {1, …, 7}", "ie", im="1, 4, 5, 7; 2, 4, 6, 7; 3, 5, 6, 7"),
-    _ex("Serie 9·2: teilbar durch 2, 3, 5 (bis 1000)", "div", dl="1000", dd="2, 3, 5"),
-    _ex("Serie 9·3: teilbar durch 6, 7, 8 (bis 10000)", "div", dl="10000", dd="6, 7, 8"),
-    _ex("Serie 9·4: teilbar durch 2, 3, 5, 7 (bis 100000)", "div", dl="100000", dd="2, 3, 5, 7"),
-    _ex("Serie 9·5: COMPUTER, fester Platz", "sieve", sk="fixed", sn="8", sm="5"),
-    _ex("Serie 9·6: 7 Aufträge, 5 Drucker", "sieve", sk="unused", sn="7", sm="5"),
-    _ex("Serie 9·7: keine zwei Nullen (n = 8)", "rec", rp="no00", rn="8"),
-    _ex("Serie 9·9: keine drei Nullen (n = 8)", "rec", rp="no000", rn="8"),
-    _ex("Serie 9·10: Muster 01 (n = 8)", "rec", rp="contains01", rn="8"),
-    _ex("Serie 9·11: Treppe mit 10 Stufen", "rec", rp="stairs", rn="10"),
-    _ex("Serie 9·12: vier Würfel, Summe 13", "gf", gm="1..6; 1..6; 1..6; 1..6", gt="13"),
-    _ex("Serie 9·13: 8 Jobs auf 3 Server", "gf", gm="2..4; 2..4; 2..4", gt="8"),
-    _ex("Seite 12: x₁ + x₂ + x₃ = 11", "gf", gm="2, 3, 4; 3, 4; 4, 5", gt="11"),
-    _ex("Serie 9·14a: 15 Franken bezahlen", "coins", cm="1, 2, 5", ct="15", co="nein"),
-    _ex("Serie 9·14b: 15 Franken einwerfen", "coins", cm="1, 2, 5", ct="15", co="ja"),
-]
-
-PAGES: dict[str, PageSpec] = {
-    "datentypen": PageSpec("datentypen", "Datentypen", "Datentypen (SW1)",
-                           "Boolesche Ausdrücke, Zahlsysteme, Brüche, IEEE 754, Zweierkomplement und Mengen.",
-                           DATENTYPEN, EX_DATENTYPEN),
-    "logik": PageSpec("logik", "Aussagenlogik", "Aussagenlogik (SW2)",
-                      "Wahrheitstabellen, Äquivalenz, Vereinfachen mit Gesetzen, Normalformen und Syntaxbäume.",
-                      LOGIK, EX_LOGIK),
-    "praedikate": PageSpec("praedikate", "Prädikatenlogik", "Prädikatenlogik (SW3)",
-                           "Quantoren ∀ und ∃ über einem Universum, Duplikate in Listen und Negation.",
-                           PRAEDIKATE, EX_PRAEDIKATE),
-    "kalkuel": PageSpec("kalkuel", "Beweiskalkül", "Beweiskalkül (SW4)",
-                        "Folgerung WB ⊨ Q mit drei Methoden, Resolution, KNF-Umformung und Ableitung.",
-                        KALKUEL, EX_KALKUEL),
-    "algorithmen": PageSpec("algorithmen", "Algorithmen", "Algorithmen (SW5)",
-                            "Rechenschritte zählen, Worst Case, Wachstum vergleichen, grösstes n und Landau-Symbole.",
-                            ALGORITHMEN, EX_ALGORITHMEN),
-    "rekursion": PageSpec("rekursion", "Rekursion", "Rekursion (SW6)",
-                          "Rekursionsbäume, Türme von Hanoi, Master-Satz für divide and conquer und lineare Rekursionsbeziehungen.",
-                          REKURSION, EX_REKURSION),
-    "induktion": PageSpec("induktion", "Induktion", "Induktion (SW7)",
-                          "Summenformeln und while-Schleifen mit schwacher Induktion, Parkettierung, Münzen und quickSort mit starker Induktion.",
-                          INDUKTION, EX_INDUKTION),
-    "zaehlen": PageSpec("zaehlen", "Zählen", "Zähltechniken (SW8)",
-                        "Summen-, Produkt- und Zuordnungsregel, die sechs fundamentalen Zählprobleme, Gitterwege und IPv4-Teilnetze.",
-                        ZAEHLEN, EX_ZAEHLEN),
-    "zaehlkomplex": PageSpec("zaehlkomplex", "Zählen II", "Zählen II (SW9)",
-                             "Inklusion und Exklusion, Zählen mit Rekursion (divide and conquer) und mit erzeugenden Funktionen.",
-                             ZAEHLKOMPLEX, EX_ZAEHLKOMPLEX),
-}
-PAGE_KEYS = tuple(PAGES)
-
-
-def defaults_of(spec: PageSpec) -> dict:
-    out = {"action": spec.actions[0].key}
-    for act in spec.actions:
-        for fld in act.fields:
-            if fld.kind != "preset":
-                out.setdefault(fld.key, fld.default)
-    return out
-
-
-DEFAULTS: dict[str, dict] = {k: defaults_of(s) for k, s in PAGES.items()}
-EXAMPLES: dict[str, list] = {k: s.examples for k, s in PAGES.items()}
-
-
-def action_of(page: str, key: str) -> Action:
-    for act in PAGES[page].actions:
-        if act.key == key:
-            return act
-    raise InputError("Unbekannte Rechnung.")
-
-
-# ==========================================================================
-# Die Rechnungen: Eingaben (Text) -> dmatkit-Ergebnis
-# ==========================================================================
-
-def calc_datentypen(p: dict):
-    a = p.get("action", "bool")
-    if a == "bool":
-        env = read_assign(p.get("env", ""))
-        return dk.eval_bool(get_text(p, "expr", "den Ausdruck"), short=p.get("short") != "long", **env)
-    if a == "intop":
-        x, y = get_int(p, "ia", "die Zahl a"), get_int(p, "ib", "die Zahl b")
-        op = p.get("iop", "//")
-        if op == "divmod":
-            return dk.divmod_steps(x, y)
-        return dk.int_op(x, op, y)
-    if a == "base":
-        width = get_int(p, "bw", "die Stellenzahl", 1, 128) if (p.get("bw") or "").strip() else None
-        return dk.to_base(get_int(p, "bn", "die Zahl", 0), get_int(p, "bb", "die Basis", 2, 36),
-                          p.get("bm", "both"), width)
-    if a == "frombase":
-        return dk.from_base(get_text(p, "ft", "die Ziffernfolge"), get_int(p, "fb", "die Basis", 2, 36))
-    if a == "repeat":
-        return dk.repeating_to_fraction(get_text(p, "rt", "die Zahl, etwa 2.10(365)"),
-                                        get_int(p, "rb", "die Basis", 2, 36))
-    if a == "fracbin":
-        return dk.frac_to_binary(get_text(p, "xt", "die Zahl, etwa 0.3"))
-    if a == "ieee":
-        return dk.ieee754(get_text(p, "ix", "die Zahl, etwa 35.2"), int(p.get("ibits", "32")),
-                          base=int(p.get("ibase", "10")))
-    if a == "twos":
-        if p.get("tdir") == "back":
-            pattern = get_text(p, "tn", "das Bitmuster, etwa 11110110")
-            if not re.fullmatch(r"[01 ]+", pattern):
-                raise InputError(f"»{pattern}« ist kein Bitmuster: erlaubt sind nur 0 und 1.")
-            return dk.from_twos_complement(pattern.replace(" ", ""))
-        return dk.twos_complement(get_int(p, "tn", "die Zahl"), get_int(p, "tbits", "die Bitzahl", 2, 64))
-    if a == "setop":
-        op = p.get("sop", "∩")
-        uni = (p.get("su") or "").strip()
-        if op == "komplement":
-            if not uni:
-                raise InputError("Für das Komplement braucht es eine Grundmenge, etwa {a, b, c, d, e}.")
-            return dk.set_op(get_text(p, "sa", "die Menge A"), op, None, uni)
-        return dk.set_op(get_text(p, "sa", "die Menge A"), op, get_text(p, "sb", "die Menge B"))
-    raise InputError("Unbekannte Rechnung.")
-
-
-def calc_logik(p: dict):
-    a = p.get("action", "tt")
-    if a == "tt":
-        return dk.truth_table(get_text(p, "f", "die Formel"), true_first=p.get("order") == "1")
-    if a == "equiv":
-        return dk.check_equivalence(get_text(p, "f", "die Formel f"), get_text(p, "g", "die Formel g"))
-    if a == "impl":
-        return dk.check_implication(get_text(p, "f", "die Formel f"), get_text(p, "g", "die Formel g"))
-    if a == "simplify":
-        return dk.simplify(get_text(p, "f", "die Formel"))
-    if a == "nf":
-        f = get_text(p, "f", "die Formel")
-        return dk.canonical_knf(f) if p.get("nfkind") == "knf" else dk.canonical_dnf(f)
-    if a == "tree":
-        return dk.syntax_tree(get_text(p, "expr", "die Formel oder den Term"), p.get("tkind", "auto"))
-    raise InputError("Unbekannte Rechnung.")
-
-
-def calc_praedikate(p: dict):
-    a = p.get("action", "quant")
-    if a in ("quant", "negq"):
-        spec = get_text(p, "qs", "die Quantoren, etwa ∀x")
-        pred = get_text(p, "qp", "das Prädikat, etwa x % 2 == 0")
-        unis = read_universes(p.get("qu", ""), spec)
-        return (dk.quantify if a == "quant" else dk.negate_quantifier)(spec, pred, unis)
-    if a == "list":
-        values = read_list(p.get("la", ""), "die Liste")
-        if len(values) > 200:
-            raise InputError("Die Liste darf höchstens 200 Elemente haben.")
-        one = p.get("lo", "1") != "0"
-        return (dk.has_duplicate if p.get("lm") != "distinct" else dk.all_distinct)(values, one_based=one)
-    if a == "negf":
-        return dk.negate_formula(get_text(p, "nfo", "die Formel"), simplify=p.get("nsimp", "1") != "0")
-    raise InputError("Unbekannte Rechnung.")
-
-
-def calc_kalkuel(p: dict):
-    a = p.get("action", "entails")
-    if a == "cnf":
-        return dk.to_cnf(get_text(p, "cf", "die Formel"))
-    wb = read_formulas(p.get("wb", ""))
-    q = get_text(p, "q", "die Anfrage Q")
-    if a == "entails":
-        return dk.entails(wb, q, method=p.get("em", "all"))
-    if a == "res":
-        return dk.resolution(wb, q)
-    if a == "derive":
-        return dk.derive(wb, q)
-    raise InputError("Unbekannte Rechnung.")
-
-
-def _reference_name(code: str) -> str | None:
-    """Der Name eines Referenzalgorithmus, wenn der Code genau dessen Text ist."""
-    norm = lambda s: "\n".join(l.rstrip() for l in s.strip().splitlines())
-    for name in dk.reference_algorithms():
-        if norm(code) == norm(dk.reference_code(name)):
-            return name
-    return None
-
-
-def _int_list(text: str, what: str) -> list[int] | None:
-    if not (text or "").strip():
-        return None
-    out = []
-    for v in read_list(text, what):
-        if isinstance(v, bool) or not isinstance(v, int):
-            raise InputError(f"Bitte {what} als ganze Zahlen angeben, etwa 1, 2, 4, 8.")
-        out.append(v)
-    if len(out) > 60:
-        raise InputError(f"Zu viele Werte in {what} (höchstens 60).")
-    return out
-
-
-def calc_algorithmen(p: dict):
-    a = p.get("action", "count")
-    if a in ("count", "case"):
-        code = get_text(p, "code", "den Code")
-    if a == "count":
-        inputs = read_kwargs(p.get("cin", ""))
-        func = (p.get("cfn") or "").strip() or None
-        return dk.count_steps(code, func=func, branch=p.get("cbr", "actual"), **inputs)
-    if a == "case":
-        algo = _reference_name(code) or code
-        nvals = _int_list(p.get("cn", ""), "die n-Werte")
-        fn = dk.best_case if p.get("ckind") == "best" else dk.worst_case
-        return fn(algo, nvals)
-    if a == "growth":
-        nvals = _int_list(p.get("gn", ""), "die n-Werte") or [5, 10, 20, 50, 100]
-        step = float(get_fraction(p, "gt", "die Zeit pro Schritt")) if (p.get("gt") or "").strip() else None
-        return dk.compare_growth(read_funcs(p.get("gf", "")), nvals, round_log=p.get("gr", "none"),
-                                 step_time_s=step)
-    if a == "maxn":
-        funcs = read_funcs(p.get("mf", ""))
-        limit = get_fraction(p, "mt", "das Zeitlimit")
-        sps = int(get_fraction(p, "ms", "die Schritte pro Sekunde"))
-        if len(funcs) == 1:
-            return dk.max_input_size(next(iter(funcs.values())), float(limit), steps_per_second=sps)
-        return dk.max_input_sizes(funcs, float(limit), steps_per_second=sps)
-    if a == "landau":
-        f, g = get_text(p, "lf", "die Funktion f"), get_text(p, "lg", "die Funktion g")
-        fn = {"O": dk.big_o, "Omega": dk.big_omega, "Theta": dk.big_theta}[p.get("lr", "O")]
-        return fn(f, g)
-    raise InputError("Unbekannte Rechnung.")
-
-def _read_init(text: str) -> dict:
-    """»T(0)=1, T(1)=6« oder »1, 6« (dann ab Index 0) -> {0: 1, 1: 6}."""
-    s = (text or "").replace(MINUS, "-")
-    pairs = re.findall(r"T\(\s*(-?\d+)\s*\)\s*=\s*(-?\d+(?:/\d+)?)", s)
-    if pairs:
-        return {int(i): Fraction(v) for i, v in pairs}
-    vals = read_list(s, "die Anfangswerte")
-    if not vals or not all(isinstance(v, int) and not isinstance(v, bool) for v in vals):
-        raise InputError("Bitte die Anfangswerte als T(0)=1, T(1)=6 angeben (oder als 1, 6).")
-    return {i: v for i, v in enumerate(vals)}
-
-
-def calc_rekursion(p: dict):
-    a = p.get("action", "tree")
-    if a == "tree":
-        alg = p.get("ralg", "mergeSort")
-        if alg == "mergeSort":
-            vals = read_list(p.get("rarg", ""), "die Liste")
-            if not vals or not all(isinstance(v, int) and not isinstance(v, bool) for v in vals):
-                raise InputError("mergeSort braucht eine Liste ganzer Zahlen, etwa 4, 6, 5, 1.")
-            return dk.recursion_tree("mergeSort", vals)
-        n = get_int(p, "rarg", "n", 1, 7 if alg == "hanoi" else 12)
-        return dk.hanoi(n) if alg == "hanoi" else dk.recursion_tree(alg, n)
-    if a == "master":
-        return dk.master_theorem(get_int(p, "ma", "a", 1, 10 ** 6), get_int(p, "mb", "b", 2, 10 ** 6),
-                                 get_int(p, "mk", "k", 0, 100), get_fraction(p, "mc", "c"), levels=6)
-    if a == "linrec":
-        coeffs = [Fraction(v.replace(MINUS, "-")) if re.fullmatch(r"-?[\d/]+", v.replace(MINUS, "-")) else None
-                  for v in split_top(get_text(p, "lc", "die Koeffizienten c₁, c₂"))]
-        if None in coeffs:
-            raise InputError("Die Koeffizienten sind Zahlen, etwa 6, -9.")
-        coeffs = [int(c) if c.denominator == 1 else c for c in coeffs]
-        f = (p.get("lF") or "0").strip() or "0"
-        return dk.solve_recurrence(coeffs, f, _read_init(p.get("li", "")))
-    raise InputError("Unbekannte Rechnung.")
-
-
-def _ints(text: str, what: str, lo: int, hi: int) -> list[int]:
-    vals = read_list(text, what)
-    if not vals or not all(isinstance(v, int) and not isinstance(v, bool) for v in vals):
-        raise InputError(f"Bitte {what} als ganze Zahlen angeben, etwa 3, 2.")
-    if not all(lo <= v <= hi for v in vals):
-        raise InputError(f"{what[0].upper() + what[1:]}: Werte zwischen {lo} und {hi}.")
-    return vals
-
-
-def calc_induktion(p: dict):
-    a = p.get("action", "sum")
-    if a == "sum":
-        return dk.prove_sum(get_text(p, "ut", "den Summanden"), get_text(p, "uc", "die Formel"), first=get_text(p, "uf", "die untere Grenze"),
-                            last=get_text(p, "ul", "die obere Grenze"), n0=get_int(p, "u0", "n₀", 0, 100))
-    if a == "loop":
-        m = get_int(p, "lm", "m", 2, 10 ** 6)
-        base = get_int(p, "la", "a", 2, 10 ** 6)
-        if p.get("lk") == "divisible":
-            return dk.prove_divisible(base, get_int(p, "lb", "b", 1, 10 ** 6), m)
-        return dk.prove_residue(base, m, _ints(p.get("lr", ""), "die erlaubten Reste", 0, m - 1))
-    if a == "tile":
-        n = get_int(p, "tn", "n", 1, 5)
-        return dk.tile_board(n, (get_int(p, "tr", "die Zeile", 0, 2 ** n - 1), get_int(p, "tc", "die Spalte", 0, 2 ** n - 1)))
-    if a == "coins":
-        return dk.coins(get_int(p, "cn", "n", 4, 10 ** 6))
-    if a == "quick":
-        return dk.quick_sort(_ints(p.get("qa", ""), "die Liste", -10 ** 9, 10 ** 9), pivot=p.get("qp", "first"))
-    raise InputError("Unbekannte Rechnung.")
-
-
-def _groups(text: str, what: str, lo: int = -10 ** 6, hi: int = 10 ** 6) -> list[list[int]]:
-    """»1, 4; 2..4« -> [[1, 4], [2, 3, 4]]: Gruppen mit Strichpunkt, Bereiche mit »..«."""
-    out = []
-    for part in (text or "").replace(MINUS, "-").split(";"):
-        vals: list[int] = []
-        for tok in part.replace(",", " ").split():
-            try:
-                if ".." in tok:
-                    a, b = (int(t) for t in tok.split(".."))
-                    if b - a > 10_000:
-                        raise ValueError
-                    vals += list(range(a, b + 1))
-                else:
-                    vals.append(int(tok))
-            except ValueError:
-                raise InputError(f"»{tok}« ist keine ganze Zahl oder kein Bereich wie 1..6 (gebraucht für {what}).") from None
-        if vals:
-            out.append(vals)
-    if not out:
-        raise InputError(f"Bitte {what} eingeben.")
-    if not all(lo <= v <= hi for g in out for v in g):
-        raise InputError(f"{what[0].upper() + what[1:]}: Werte zwischen {lo} und {hi}.")
-    return out
-
-
-def calc_zaehlkomplex(p: dict):
-    a = p.get("action", "ie")
-    if a == "ie":
-        return dk.inclusion_exclusion(_groups(p.get("im"), "die Mengen"))
-    if a == "div":
-        return dk.count_divisible(get_int(p, "dl", "n", 1, 10 ** 12), _ints(p.get("dd", ""), "die Teiler", 1, 10 ** 9))
-    if a == "sieve":
-        if p.get("sk") == "unused":
-            return dk.count_unused(get_int(p, "sn", "n", 0, 400), get_int(p, "sm", "m", 1, 200))
-        return dk.count_fixed_point(get_int(p, "sn", "n", 1, 400))
-    if a == "rec":
-        return dk.count_recursive(p.get("rp", "no00"), get_int(p, "rn", "n", 1, 2000))
-    if a == "gf":
-        return dk.gf_count(_groups(p.get("gm"), "die erlaubten Werte", 0, 5000), get_int(p, "gt", "die Summe", 0, 5000))
-    if a == "coins":
-        return dk.gf_coins(_ints(p.get("cm", ""), "die Münzen", 1, 5000), get_int(p, "ct", "den Betrag", 0, 5000), ordered=p.get("co") == "ja")
-    raise InputError("Unbekannte Rechnung.")
-
-
-def calc_zaehlen(p: dict):
-    a = p.get("action", "rule")
-    if a == "rule":
-        v = _ints(p.get("zs", ""), "die Grössen", 0, 10 ** 12)
-        k = p.get("zr", "product")
-        if k == "sum":
-            return dk.sum_rule(*v)
-        if k == "product":
-            return dk.product_rule(*v)
-        if len(v) != 2:
-            raise InputError("Hier genau zwei Zahlen angeben, etwa 999000, 2.")
-        return dk.assignment_rule(*v) if k == "assign" else dk.complement_rule(*v)
-    if a == "fund":
-        k, rep = p.get("fk", "comb"), p.get("fr") == "ja"
-        if k == "permrep":
-            return dk.count_permutations(repeats=_ints(p.get("fs", ""), "die Wiederholungen", 1, 5000))
-        n = get_int(p, "fn", "n", 0, 5000)
-        if k == "perm":
-            return dk.count_permutations(n)
-        kk = get_int(p, "fk2", "k", 0, 5000)
-        return dk.count_variations(n, kk, rep) if k == "var" else dk.count_combinations(n, kk, rep)
-    if a == "bits":
-        n = get_int(p, "bn", "n", 0, 5000)
-        if not (p.get("bk") or "").strip():
-            return dk.count_bitwords(n)
-        k = get_int(p, "bk", "k", 0, n)
-        return dk.count_bitwords(n, at_most=k) if p.get("bm") == "hoechstens" else dk.count_bitwords(n, ones=k)
-    if a == "surj":
-        return dk.count_surjections(get_int(p, "sn", "n", 0, 400), get_int(p, "sm", "m", 1, 200))
-    if a == "grid":
-        r, u = get_int(p, "gr", "rechts", 0, 5000), get_int(p, "gu", "oben", 0, 5000)
-        via = _ints(p["gv"], "den Punkt", 0, 5000) if (p.get("gv") or "").strip() else None
-        if via is not None and len(via) != 2:
-            raise InputError("Der Punkt besteht aus zwei Zahlen, etwa 2, 2.")
-        return dk.lattice_paths(r, u, tuple(via) if via else None)
-    if a == "ip":
-        return dk.ip_network(get_text(p, "ipc", "die Adresse mit Präfix"))
-    raise InputError("Unbekannte Rechnung.")
-
-
-CALC = {"datentypen": calc_datentypen, "logik": calc_logik, "praedikate": calc_praedikate,
-        "kalkuel": calc_kalkuel, "algorithmen": calc_algorithmen, "rekursion": calc_rekursion,
-        "induktion": calc_induktion, "zaehlen": calc_zaehlen, "zaehlkomplex": calc_zaehlkomplex}
-
-
-def calc(page: str, p: dict):
-    """Rechnet eine Seite. Wirft InputError mit freundlichem Satz bei Fehlern."""
-    try:
-        return CALC[page](p)
-    except InputError:
-        raise
-    except Exception as exc:                  # der Kern wirft ValueError, SymPy und der Parser vielerlei
-        raise InputError(friendly_error(exc)) from exc
-
-
-# ==========================================================================
-# Die Zeichnungen
-# ==========================================================================
-
-NO_FIGURE = "Zu dieser Rechnung gibt es keine Zeichnung."
-
-
-def figure_names(page: str, p: dict) -> list[str]:
-    """Die Zeichnungen, zwischen denen die Seite umschalten kann."""
-    act = p.get("action")
-    if page == "logik" and act == "simplify" or page == "kalkuel" and act == "cnf":
-        return ["Vorher", "Nachher"]
-    if page == "algorithmen" and act == "growth":
-        return ["Logarithmisch", "Linear"]
-    if page == "rekursion" and act == "tree":
-        return ["Aufrufe", "Mit Rückgabe"]
-    if page == "induktion" and act == "quick":
-        return ["Aufrufe", "Mit Rückgabe"]
-    return ["Zeichnung"]
-
-
-def _bit_width(n: int) -> int:
-    return min(64, max(8, 8 * math.ceil(max(1, n.bit_length()) / 8)))
-
-
-def _quant_figure(res, dark: bool):
-    evals = getattr(res, "evaluations", None)
-    if not evals:
-        raise NotImplementedError(NO_FIGURE)
-    nvars = len(evals[0][0])
-    if nvars > 2:
-        raise NotImplementedError("Die Zeichnung zeigt höchstens zwei Variablen.")
-    if len(evals) > 1500:
-        raise NotImplementedError("Das Universum ist für eine Zeichnung zu gross.")
-    keys = [e[0] if nvars > 1 else e[0][0] for e in evals]
-    name = getattr(res.predicate, "name", "") or "P"
-    return dk.plot_quantifier(keys, [bool(e[1]) for e in evals], name=name,
-                              variables=tuple(res.vars) if nvars > 1 else None, dark=dark)
-
-
-def _nvals_of(p: dict, key: str, default: int) -> int:
-    try:
-        vals = _int_list(p.get(key, ""), "n") or []
-    except InputError:
-        vals = []
-    return max(vals) if vals else default
-
-
-def growth_args(p: dict, result):
-    """(Funktionen, grösstes n, Rechenbudget oder None) für plot_growth und plotly_growth."""
-    if p.get("action") == "growth":
-        return read_funcs(p["gf"]), max(10, min(_nvals_of(p, "gn", 20), 100)), None
-    results = result.results if hasattr(result, "results") else {"f": result}
-    budget = float(next(iter(results.values())).budget)
-    n_max = max(10, min(2 * min(r.n for r in results.values()) + 2, 200))
-    return read_funcs(p["mf"]), n_max, budget
-
-
-def make_figure(page: str, p: dict, result, dark: bool = False, variant: int = 0):
-    """
-    Die Matplotlib-Figur zur Rechnung. Wirft NotImplementedError, wenn es zu
-    dieser Rechnung keine Zeichnung gibt (zum Beispiel die Ganzzahl-Operation).
-    """
-    a = p.get("action")
-    if page == "datentypen":
-        if a == "bool":
-            return dk.plot_syntax_tree(result.formula, dark=dark)
-        if a in ("base", "frombase"):
-            return dk.plot_bits(int(result.number), width=_bit_width(int(result.number)), dark=dark)
-        if a == "twos":
-            return dk.plot_bits(result.pattern, width=len(result.pattern), signed=True, dark=dark)
-        if a == "ieee":
-            return dk.plot_bits(re.sub(r"[^01]", "", result.pattern), width=result.bits, dark=dark)
-        raise NotImplementedError(NO_FIGURE)
-    if page == "logik":
-        if a == "tt" or a == "nf":
-            return dk.plot_truth_table(result.formula, dark=dark)
-        if a == "equiv":
-            return dk.plot_truth_table(dk.Iff(result.f, result.g), dark=dark)
-        if a == "impl":
-            return dk.plot_truth_table(dk.Implies(result.f, result.g), dark=dark)
-        if a == "simplify":
-            return dk.plot_syntax_tree(result.original if variant == 0 else result.result, dark=dark)
-        if a == "tree":
-            return dk.plot_syntax_tree(result.root, dark=dark)
-    if page == "praedikate":
-        if a in ("quant", "list"):
-            return _quant_figure(result, dark)
-        if a == "negq":
-            return _quant_figure(dk.quantify(p["qs"], p["qp"], read_universes(p.get("qu", ""), p["qs"])), dark)
-        raise NotImplementedError(NO_FIGURE)
-    if page == "kalkuel":
-        if a == "entails":
-            return dk.plot_entailment(result.wb_parts, result.q, dark=dark)
-        if a == "res":
-            return dk.plot_resolution(result.graph, dark=dark)
-        if a == "cnf":
-            return dk.plot_syntax_tree(result.original if variant == 0 else result.formula, dark=dark)
-        if a == "derive":
-            return dk.plot_entailment(result.wb_parts, result.q, dark=dark)
-    if page == "algorithmen":
-        if a == "count":
-            x = getattr(result, "arguments", {}).get("x")
-            if result.func == "decToBin" and isinstance(x, int) and 0 < x < 10**9:
-                return dk.plot_halving(x, dark=dark)
-            raise NotImplementedError("Für diese Zeichnung 'Worst / Best Case' wählen: sie zeigt "
-                                      "die Schritte über n.")
-        if a == "case":
-            ns = sorted(result.measured)
-            fit = None
-            if getattr(result, "fit", None) is not None:
-                fit = str(result.fit.expr.subs(result.fit.var, sp.Symbol("n"))).replace("**", "^") \
-                    if result.fit.var != sp.Symbol("n") else str(result.fit.expr)
-            try:
-                return dk.plot_steps(ns, [result.measured[n] for n in ns], fit=fit, dark=dark)
-            except Exception:
-                return dk.plot_steps(ns, [result.measured[n] for n in ns], dark=dark)
-        if a in ("growth", "maxn"):
-            funcs, n_max, limit = growth_args(p, result)
-            return dk.plot_growth(funcs, n_max=n_max, log=(variant == 0 or limit is not None),
-                                  mark_limit=limit, dark=dark)   # ponytail: mit Rechenbudget nur logarithmisch, linear bricht plot_growth ab
-        if a == "landau":
-            if result.C is None and getattr(result, "c", None) is None:
-                raise NotImplementedError("Die Aussage gilt nicht — es gibt keine Konstanten zum Einzeichnen.")
-            to_n = lambda e: re.sub(r"\bx\b", "n", str(e))
-            funcs = {"f": to_n(result.f)}
-            if result.c is not None:
-                funcs[f"{result.c}·g"] = f"({result.c})*({to_n(result.g)})"
-            if result.C is not None:
-                funcs[f"{result.C}·g"] = f"({result.C})*({to_n(result.g)})"
-            x0 = int(result.x0) if result.x0 is not None else 1
-            return dk.plot_growth(funcs, n_max=max(10, min(x0 * 3, 60)), dark=dark)
-    if page == "rekursion":
-        if a == "tree":
-            res = result if p.get("ralg") != "hanoi" else dk.recursion_tree("hanoi", result.n)
-            return res.figure(values=(variant == 1), dark=dark)
-        if a == "master":
-            ns = sorted(result.values)
-            return dk.plot_steps(ns, [int(result.values[n]) for n in ns], dark=dark, log=True,
-                                 title="T(n) aus der Rekursion für n = bʲ (logarithmische Achse)")
-        if a == "linrec":
-            i0 = min(int(k) for k in (result.init or {0: 0}))
-            ns = list(range(i0, i0 + 13))
-            vals = [result.at(n) for n in ns]
-            vals = [int(v) if v == int(v) else float(v) for v in vals]
-            return dk.plot_steps(ns, vals, dark=dark, title="T(n) für die ersten Werte")
-    if page == "induktion":
-        if a == "tile":
-            return result.figure(dark=dark)
-        if a == "quick":
-            return result.figure(values=(variant == 1), dark=dark)
-    if page == "zaehlkomplex":
-        if a == "rec":
-            ns = sorted(result.values)
-            return dk.plot_steps(ns, [result.values[k] for k in ns], dark=dark, title="s(n) für die ersten Werte")
-        if a in ("gf", "coins"):
-            ks = sorted(result.poly)
-            return dk.plot_steps(ks, [result.poly[k] for k in ks], dark=dark, title="Koeffizienten der erzeugenden Funktion")
-    raise NotImplementedError(NO_FIGURE)
-
-
-# ==========================================================================
-# Wolfram|Alpha
-# ==========================================================================
-
-def ssl_context():
-    """
-    Der Zertifikatsspeicher für die Anfragen.
-
-    Ein mit pyenv gebautes Python benutzt den Speicher der OpenSSL-Version,
-    gegen die es gebaut wurde — der ist auf macOS oft leer. Ist das Paket
-    certifi vorhanden, nehmen wir dessen Zertifikate; das ist derselbe Satz,
-    den auch Browser verwenden, und erspart jede Bastelei am System.
-    """
-    import ssl
-    if os.environ.get("SSL_CERT_FILE"):
-        return ssl.create_default_context()      # bewusst gesetzt, respektieren
-    try:
-        import certifi
-        return ssl.create_default_context(cafile=certifi.where())
-    except ImportError:
-        return ssl.create_default_context()
-
-
-WOLFRAM_URL = "https://api.wolframalpha.com/v2/query"
-WOLFRAM_SITE = "https://www.wolframalpha.com/input"
-APPID_FILE = Path.home() / ".dmatkit_wolfram_appid"
-#: Wer schon eine AppID für anakit oder lialkit hinterlegt hat, braucht sie nicht noch einmal.
-APPID_FALLBACKS = (Path.home() / ".anakit_wolfram_appid", Path.home() / ".gauss_wolfram_appid")
-USER_AGENT = "dmatkit-app/1.0"
-_CACHE: dict[str, str] = {}
-
-
-def load_appid() -> str:
-    key = os.environ.get("WOLFRAM_APPID", "").strip()
-    if key:
-        return key
-    for path in (APPID_FILE, *APPID_FALLBACKS):
-        try:
-            value = path.read_text(encoding="utf-8").strip()
-        except OSError:
-            continue
-        if value:
-            return value
-    return ""
-
-
-def save_appid(key: str) -> None:
-    APPID_FILE.write_text(key.strip(), encoding="utf-8")
-    try:
-        APPID_FILE.chmod(0o600)
-    except OSError:
-        pass
-
-def browser_url(query: str) -> str:
-    return f"{WOLFRAM_SITE}?i={urllib.parse.quote(query)}"
-
-
-def explain_network_error(reason) -> str:
-    """
-    Macht aus dem technischen Grund einer fehlgeschlagenen Anfrage einen
-    Satz, der sagt, woran es liegt und was zu tun ist.
-    """
-    import ssl
-    import socket
-
-    text = str(reason)
-    if isinstance(reason, ssl.SSLCertVerificationError) or \
-            "CERTIFICATE_VERIFY_FAILED" in text:
-        try:
-            import certifi                                    # noqa: F401
-            return ("Das Sicherheitszertifikat liess sich nicht prüfen, obwohl "
-                    "certifi vorhanden ist. Vermutlich hängt ein Netzwerkfilter "
-                    "dazwischen, der den Verkehr aufbricht — probier ein "
-                    "anderes Netz, etwa den Hotspot vom Handy.")
-        except ImportError:
-            return ("Das Sicherheitszertifikat liess sich nicht prüfen: diesem "
-                    "Python fehlen die Wurzelzertifikate. „pip install certifi“ "
-                    "ausführen und die App neu starten — sie nimmt die "
-                    "Zertifikate dann von dort.")
-    if isinstance(reason, socket.gaierror) or "Name or service not known" in text \
-            or "nodename nor servname" in text:
-        return ("Der Server api.wolframalpha.com war nicht auffindbar. Das "
-                "deutet auf eine fehlende Internetverbindung oder einen "
-                "blockierenden DNS hin.")
-    if "Tunnel connection failed" in text or "proxy" in text.lower():
-        return ("Ein Proxy im Netzwerk hat die Anfrage abgewiesen. In einem "
-                "Firmen- oder Schulnetz hilft meist ein anderes Netz, etwa der "
-                "Hotspot vom Handy.")
-    if isinstance(reason, ConnectionRefusedError) or "refused" in text.lower():
-        return ("Die Verbindung wurde abgewiesen — vermutlich blockiert eine "
-                "Firewall oder ein Netzwerkfilter den Zugriff.")
-    if isinstance(reason, (TimeoutError, socket.timeout)) or "timed out" in text:
-        return ("Zeitüberschreitung beim Verbinden. Entweder ist die Leitung "
-                "sehr langsam oder etwas blockiert die Anfrage.")
-    return f"Keine Verbindung zu Wolfram|Alpha: {text}"
-
-
-def cert_source() -> str:
-    """Woher die Zertifikate kommen — gehört in die Diagnose."""
-    if os.environ.get("SSL_CERT_FILE"):
-        return "Zertifikat geprüft (SSL_CERT_FILE)."
-    try:
-        import certifi                                        # noqa: F401
-        return "Zertifikat geprüft (certifi)."
-    except ImportError:
-        return "Zertifikat geprüft (Systemspeicher)."
-
-
-def network_selftest(appid: str = "", timeout: float = 20) -> list[tuple[str, bool, str]]:
-    """
-    Prüft der Reihe nach: Namensauflösung, TLS-Verbindung, Antwort der API.
-    Gibt je Schritt (Name, geklappt, Erläuterung) zurück.
-    """
-    import socket
-
-    out: list[tuple[str, bool, str]] = []
-    host = "api.wolframalpha.com"
-
-    try:
-        address = socket.gethostbyname(host)
-        out.append(("Namensauflösung", True, f"{host} → {address}"))
-    except OSError as exc:
-        out.append(("Namensauflösung", False, explain_network_error(exc)))
-        return out
-
-    try:
-        req = urllib.request.Request(f"https://{host}/",
-                                     headers={"User-Agent": USER_AGENT})
-        urllib.request.urlopen(req, timeout=timeout,
-                               context=ssl_context()).read(64)
-        out.append(("Verschlüsselte Verbindung", True, cert_source()))
-    except urllib.error.HTTPError:
-        # Eine Fehlerseite ist auch eine Antwort — die Leitung steht.
-        out.append(("Verschlüsselte Verbindung", True, cert_source()))
-    except urllib.error.URLError as exc:
-        out.append(("Verschlüsselte Verbindung", False,
-                    explain_network_error(exc.reason)))
-        return out
-    except OSError as exc:
-        out.append(("Verschlüsselte Verbindung", False,
-                    explain_network_error(exc)))
-        return out
-
-    if not appid:
-        out.append(("AppID", False, "Noch keine AppID hinterlegt."))
-        return out
-
-    try:
-        answer = wolfram_text(appid, "2+2", timeout=timeout)
-        out.append(("Testabfrage 2+2", True, f"Antwort: {answer.splitlines()[0]}"))
-    except RuntimeError as exc:
-        out.append(("Testabfrage 2+2", False, str(exc)))
-    return out
-
-
-def wolfram_text(appid: str, query: str, timeout: float = 30) -> str:
-    """Fragt die Full Results API und gibt den Klartext des Ergebnis-Pods."""
-    if query in _CACHE:
-        return _CACHE[query]
-    params = urllib.parse.urlencode({
-        "appid": appid, "input": query, "output": "json",
-        "format": "plaintext", "podtimeout": "20",
-    })
-    req = urllib.request.Request(f"{WOLFRAM_URL}?{params}",
-                                 headers={"User-Agent": USER_AGENT})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout,
-                                    context=ssl_context()) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        if exc.code in (401, 403):
-            raise RuntimeError(
-                "Die AppID wurde abgelehnt. Prüfe sie unter „AppID“ — eine "
-                "frische AppID braucht manchmal ein paar Minuten.") from exc
-        if exc.code == 429:
-            raise RuntimeError("Zu viele Anfragen. Das kostenlose Kontingent "
-                               "liegt bei 2000 Abfragen im Monat.") from exc
-        raise RuntimeError(f"Wolfram antwortete mit HTTP {exc.code}.") from exc
-    except urllib.error.URLError as exc:
-        raise RuntimeError(explain_network_error(exc.reason)) from exc
-    except TimeoutError as exc:
-        raise RuntimeError("Wolfram hat nicht rechtzeitig geantwortet. "
-                           "Versuch es gleich noch einmal.") from exc
-    except json.JSONDecodeError as exc:
-        raise RuntimeError("Wolfram hat keine lesbare Antwort geschickt.") from exc
-    except OSError as exc:                       # Verbindung abgebrochen u. ä.
-        raise RuntimeError(explain_network_error(exc)) from exc
-
-    qr = data.get("queryresult", {})
-    if qr.get("error"):
-        detail = qr.get("error")
-        msg = detail.get("msg") if isinstance(detail, dict) else None
-        raise RuntimeError(msg or "Wolfram meldet einen Fehler.")
-    if not qr.get("success"):
-        raise RuntimeError("Wolfram konnte die Anfrage nicht auswerten.")
-
-    pods = qr.get("pods", [])
-    preferred = [p for p in pods if p.get("id") in
-                 ("Result", "Solution", "DecimalApproximation", "BaseConversion",
-                  "BaseRepresentations", "Value")]
-    for pod in preferred + pods:
-        if pod.get("id") in ("Input", "InputInterpretation"):
-            continue
-        for sub in pod.get("subpods", []):
-            text = (sub.get("plaintext") or "").strip()
-            if text:
-                _CACHE[query] = text
-                return text
-    raise RuntimeError("Wolfram hat kein Ergebnis zurückgegeben.")
-
-
-
-# -- Eingaben für Wolfram und Antworten von Wolfram lesen ------------------
-#
-# Wolfram|Alpha versteht Wolfram-Language-Ausdrücke wie BooleanTable[…]. Für
-# die Logik fragen wir immer dieselbe Sache: die Wahrheitstabelle eines
-# Ausdrucks. Alles andere (Äquivalenz, Folgerung, Vereinfachung, Normalform)
-# lässt sich darauf zurückführen: der Ausdruck ist genau dann überall wahr,
-# wenn die Aussage gilt. Variablen heissen v1, v2, … — einzelne Buchstaben wie
-# C, D, E, N, I haben bei Wolfram eine feste Bedeutung.
-
-def wl(f, rename: dict) -> str:
-    """Eine Formel als Wolfram-Language-Ausdruck."""
-    kind = type(f).__name__
-    if kind == "Var":
-        return rename[f.name]
-    if kind == "Const":
-        return "True" if f.value else "False"
-    args = ", ".join(wl(c, rename) for c in f.children)
-    return {"Not": "Not", "And": "And", "Or": "Or", "Xor": "Xor", "Implies": "Implies",
-            "Iff": "Equivalent"}[kind] + "[" + args + "]"
-
-
-def table_query(expr, names: Sequence[str]) -> str:
-    """BooleanTable-Anfrage für eine Formel über den Variablen `names`."""
-    rename = {n: f"v{i + 1}" for i, n in enumerate(names)}
-    return f"BooleanTable[{wl(expr, rename)}, {{{', '.join(rename.values())}}}]"
-
-
-def our_vector(expr, names: Sequence[str]) -> list[bool]:
-    """Unsere Wahrheitswerte in der Reihenfolge 0 0 / 0 1 / 1 0 / 1 1."""
-    return [bool(expr.eval(env)) for env in dk.assignments(list(names))]
-
-
-def parse_wolfram_bools(text: str) -> list[bool]:
-    """Liest {True, False, …} aus Wolframs Antwort; ValueError, wenn nichts Lesbares dasteht."""
-    words = re.findall(r"\b(true|false|t|f)\b", (text or "").lower())
-    if not words:
-        raise ValueError("nicht auswertbar: keine Wahrheitswerte gefunden")
-    return [w in ("true", "t") for w in words]
-
-
-def parse_wolfram_int(text: str) -> int:
-    """Eine ganze Zahl aus Wolframs Antwort (»6 227 020 800«, »−4«, »6227020800«)."""
-    line = (text or "").strip().splitlines()[0] if (text or "").strip() else ""
-    line = line.replace("−", "-").replace("’", "").replace("'", "")
-    if "×10^" in line or "x10^" in line:
-        raise ValueError("nicht auswertbar: Näherung statt ganzer Zahl")
-    m = re.search(r"-?\d[\d ,  ]*", line)
-    if not m:
-        raise ValueError("nicht auswertbar: keine Zahl gefunden")
-    digits = re.sub(r"[ ,  ]", "", m.group(0))
-    return int(digits)
-
-
-def parse_wolfram_number(text: str) -> float:
-    """Eine Zahl, auch als Näherung wie »6.227×10^9« oder »≈ 1.9 × 10^9«."""
-    line = (text or "").strip().splitlines()[0] if (text or "").strip() else ""
-    line = line.replace("−", "-").replace("’", "").replace("≈", " ")
-    m = re.search(r"(-?\d[\d ,  ]*(?:\.\d+)?)\s*(?:[×x*·]\s*10\s*\^\s*\(?(-?\d+)\)?)?", line)
-    if not m:
-        raise ValueError("nicht auswertbar: keine Zahl gefunden")
-    mant = float(re.sub(r"[ ,  ]", "", m.group(1)))
-    return mant * 10 ** int(m.group(2)) if m.group(2) else mant
-
-
-def parse_wolfram_base(text: str) -> str:
-    """Ziffernfolge aus Wolframs Antwort wie »11001_2«, »ff₁₆« oder »0.101_2 (binary)«."""
-    line = (text or "").strip().splitlines()[0] if (text or "").strip() else ""
-    line = re.split("[\u2080-\u2089]", line)[0].replace("−", "-")      # tiefgestellte Basis abschneiden
-    m = re.match(r"\s*(-?[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)?)\s*(?:_\s*\{?\d+\}?|\(|$|\s)", line)
-    if not m:
-        raise ValueError("nicht auswertbar: keine Ziffernfolge gefunden")
-    return m.group(1).upper()
-
-
-def parse_wolfram_digits(text: str) -> str:
-    """Die Dezimalziffern einer Näherung (»2.1036536536…«), ohne Auslassungspunkte."""
-    line = (text or "").strip().splitlines()[0] if (text or "").strip() else ""
-    line = line.replace("≈", " ").replace("…", " ").replace("...", " ").replace(MINUS, "-")
-    m = re.search(r"-?\d+(?:\.\d+)?", line)
-    if not m:
-        raise ValueError("nicht auswertbar: keine Zahl gefunden")
-    return m.group(0)
-
-
-def expand_periodic(text: str, base_digits: int = 40) -> str:
-    """»2.10(365)« -> »2.10365365365…« (zum Vergleich mit Wolframs Näherung)."""
-    m = re.fullmatch(r"(-?)(\d*)\.?(\d*)(?:\((\d+)\))?", text.replace(" ", ""))
-    if not m:
-        raise ValueError(text)
-    sign, whole, pre, period = m.groups()
-    frac = pre + ((period or "") * (base_digits // max(1, len(period or "1")) + 1))
-    frac = frac[:base_digits]
-    return f"{sign}{whole or '0'}" + ("." + frac if frac else "")
-
-
-def prefix_equal(a: str, b: str, slack: int = 2) -> bool:
-    """Stimmen zwei Ziffernfolgen in allen bis auf die letzten `slack` Stellen der kürzeren überein?"""
-    n = min(len(a), len(b)) - slack
-    return n >= 3 and a[:n] == b[:n]
-
-
-# -- Vergleiche ---------------------------------------------------------------
-
-@dataclass
-class Check:
-    """Ein einzelner Prüfpunkt im Bericht."""
-    name: str
-    status: str          # 'ok' | 'bad' | 'info' | 'error'
-    ours: str = ""
-    theirs: str = ""
-    note: str = ""
-
-
-class WolframReport:
-    def __init__(self):
-        self.checks: list[Check] = []
-        self.texts: list[tuple[str, str]] = []     # (Frage, Wolframs Antwort)
-        self.url: str = ""
-
-    @property
-    def verdict(self) -> str:
-        if any(c.status == "bad" for c in self.checks):
-            return "bad"
-        if any(c.status == "error" for c in self.checks):
-            return "warn"
-        if any(c.status == "ok" for c in self.checks):
-            return "ok"
-        return "warn"
-
-    @property
-    def headline(self) -> str:
-        return {
-            "ok": "Wolfram|Alpha bestätigt das Ergebnis.",
-            "bad": "Wolfram|Alpha kommt auf etwas anderes.",
-            "warn": "Wolfram konnte nicht alles prüfen.",
-        }[self.verdict]
-
-
-def _ask(appid: str, queries: dict[str, str], ask=None) -> dict[str, object]:
-    """Stellt die Anfragen nebeneinander und sammelt Antworten wie Fehler."""
-    ask = ask or wolfram_text
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        futures = {key: pool.submit(ask, appid, q) for key, q in queries.items()}
-        answers: dict[str, object] = {}
-        for key, fut in futures.items():
-            try:
-                answers[key] = fut.result()
-            except (RuntimeError, ValueError) as exc:
-                answers[key] = exc
-    # Scheitert alles, ist meist AppID oder Netz schuld — ein Bericht mit
-    # lauter gleichen Fehlern hilft nicht.
-    if answers and all(isinstance(v, Exception) for v in answers.values()):
-        raise RuntimeError(str(next(iter(answers.values()))))
-    return answers
-
-
-def _first_line(answer) -> str:
-    return str(answer).strip().splitlines()[0][:60] if str(answer).strip() else ""
-
-
-def _note(report: WolframReport, label: str, answer) -> None:
-    if isinstance(answer, str):
-        report.texts.append((label, answer.replace("\n", "  ·  ")))
-
-
-def _unreadable(report: WolframReport, name: str, ours: str, answer, exc) -> None:
-    report.checks.append(Check(name, "info", ours=ours, note=(
-        f"Wolframs Antwort „{_first_line(answer)}“ ist nicht auswertbar "
-        f"({str(exc).replace('nicht auswertbar: ', '')}).")))
-
-
-def check_table(report: WolframReport, name: str, expr, names: Sequence[str], answer,
-                label: str = "", query: str = "", want_all_true: bool | None = None) -> None:
-    """
-    Vergleicht die Wahrheitstabelle von `expr` mit Wolframs BooleanTable.
-    BooleanTable zählt mit »wahr« zuerst, wir mit »falsch« zuerst: der
-    Vergleich dreht deshalb Wolframs Liste um.
-    """
-    ours = our_vector(expr, names)
-    shown = "".join("1" if v else "0" for v in ours)
-    if isinstance(answer, Exception):
-        report.checks.append(Check(name, "error", ours=shown, note=str(answer)))
-        return
-    _note(report, label or name, answer)
-    try:
-        theirs = parse_wolfram_bools(answer)
-    except ValueError as exc:
-        _unreadable(report, name, shown, answer, exc)
-        return
-    theirs = theirs[::-1]
-    if len(theirs) != len(ours):
-        report.checks.append(Check(name, "info", ours=shown, note=(
-            f"Wolfram lieferte {len(theirs)} statt {len(ours)} Werte — nicht vergleichbar.")))
-        return
-    same = theirs == ours
-    report.checks.append(Check(name, "ok" if same else "bad", ours=shown,
-                               theirs="" if same else "".join("1" if v else "0" for v in theirs),
-                               note="Gleiche Wahrheitstabelle." if same else ""))
-
-
-def check_int(report: WolframReport, name: str, ours: int, answer, label: str = "") -> None:
-    if isinstance(answer, Exception):
-        report.checks.append(Check(name, "error", ours=str(ours), note=str(answer)))
-        return
-    _note(report, label or name, answer)
-    try:
-        theirs = parse_wolfram_int(answer)
-    except ValueError as exc:
-        _unreadable(report, name, str(ours), answer, exc)
-        return
-    report.checks.append(Check(name, "ok" if theirs == ours else "bad", ours=str(ours),
-                               theirs="" if theirs == ours else str(theirs)))
-
-
-def check_digits(report: WolframReport, name: str, ours_text: str, theirs_text: str, answer,
-                 label: str = "") -> None:
-    """Wolframs Zifferndarstellung gegen unsere (nur die ersten Stellen, die Näherung rundet)."""
-    if isinstance(answer, Exception):
-        report.checks.append(Check(name, "error", ours=ours_text, note=str(answer)))
-        return
-    _note(report, label or name, answer)
-    same = prefix_equal(ours_text.lower(), theirs_text.lower())
-    report.checks.append(Check(name, "ok" if same else "bad", ours=ours_text,
-                               theirs="" if same else theirs_text,
-                               note="Die ersten Stellen stimmen überein." if same else ""))
-
-
-def wolfram_term(expr, n: int) -> str:
-    """f(n) als Anfrage: n wird in den Term eingesetzt, gerechnet wird bei Wolfram."""
-    return re.sub(r"\bn\b", f"({n})", sp.sstr(expr)).replace("**", "^")
-
-
-def check_maxn(report: WolframReport, name: str, res, ans_at, ans_next) -> None:
-    """f(n) ≤ B < f(n+1) mit Wolframs Werten für f(n) und f(n+1)."""
-    shown = f"n = {res.n}"
-    for a in (ans_at, ans_next):
-        if isinstance(a, Exception):
-            report.checks.append(Check(name, "error", ours=shown, note=str(a)))
-            return
-    try:
-        at, nxt = parse_wolfram_number(ans_at), parse_wolfram_number(ans_next)
-    except ValueError as exc:
-        _unreadable(report, name, shown, ans_at, exc)
-        return
-    budget = float(res.budget)
-    ok = at <= budget * (1 + 1e-9) and nxt > budget * (1 - 1e-9)
-    report.checks.append(Check(
-        name, "ok" if ok else "bad", ours=shown,
-        theirs="" if ok else f"f(n) = {at:.6g}, f(n+1) = {nxt:.6g}, B = {budget:.6g}",
-        note=f"Wolfram: f({res.n}) = {at:.6g} ≤ B = {budget:.6g} < f({res.n + 1}) = {nxt:.6g}." if ok else ""))
-
-
-UNSUPPORTED = ("Für diese Rechnung gibt es keine Prüfung mit Wolfram|Alpha — sie lässt sich dort "
-               "nicht robust vergleichen.")
-
-
-def wolfram_support(page: str, p: dict, result=None) -> str:
-    """Leer, wenn sich die Rechnung prüfen lässt; sonst der Grund."""
-    a = p.get("action")
-    ok = {
-        "datentypen": {"bool", "intop", "base", "frombase", "repeat", "fracbin"},
-        "logik": {"tt", "equiv", "impl", "simplify", "nf"},
-        "kalkuel": {"entails", "res", "cnf", "derive"},
-        "algorithmen": {"maxn"},
-    }
-    if a not in ok.get(page, set()):
-        return UNSUPPORTED
-    if page == "datentypen" and result is not None:
-        if a == "bool" and result.formula.variables():
-            return "Mit Variablen lässt sich der Ausdruck bei Wolfram nicht prüfen."
-        if a == "repeat" and getattr(result, "base", 10) != 10:
-            return "Periodische Zahlen prüft Wolfram|Alpha nur im Dezimalsystem."
-        if a == "base" and not 2 <= int(getattr(result, "base", 2)) <= 36:
-            return UNSUPPORTED
-    return ""
-
-
-def wolfram_subtitle(page: str) -> str:
-    return {
-        "datentypen": "Vergleicht Umrechnungen, Brüche und Ganzzahl-Operationen mit Wolfram|Alpha.",
-        "logik": "Vergleicht die Wahrheitstabelle mit BooleanTable bei Wolfram|Alpha.",
-        "praedikate": "Für Quantoren gibt es keine Prüfung bei Wolfram|Alpha.",
-        "kalkuel": "Prüft über die Wahrheitstabelle, ob die Folgerung beziehungsweise Umformung gilt.",
-        "algorithmen": "Prüft das grösste n: f(n) ≤ Budget < f(n + 1) bei Wolfram|Alpha.",
-        "induktion": "Für Induktion gibt es keine Prüfung bei Wolfram|Alpha. Die Probe mit konkreten Werten steht im Rechenweg.",
-        "zaehlen": "Für Zähltechniken gibt es keine Prüfung bei Wolfram|Alpha. Wo es klein genug ist, zählt der Rechenweg alle Möglichkeiten zur Probe auf.",
-        "zaehlkomplex": "Für Zähltechniken gibt es keine Prüfung bei Wolfram|Alpha. Die Probe durch Aufzählen steht im Rechenweg.",
-        "rekursion": "Für Rekursion gibt es keine Prüfung bei Wolfram|Alpha. Die Rechnung prüft sich selbst (Probe im Rechenweg).",
-    }[page]
-
-
-def _vars_of(*formulas) -> list[str]:
-    names: set[str] = set()
-    for f in formulas:
-        names |= set(f.variables())
-    return sorted(names)
-
-
-def _table_check_for(report, appid, label, expr, names, ask, title, want=None):
-    q = table_query(expr, names)
-    report.url = report.url or browser_url(q)
-    ans = _ask(appid, {"t": q}, ask)["t"]
-    check_table(report, title, expr, names, ans, label=label, query=q)
-
-
-def run_wolfram_checks(appid: str, page: str, p: dict, result, ask=None) -> WolframReport:
-    """
-    Prüft eine Rechnung mit Wolfram|Alpha. `ask(appid, frage) -> Text` lässt
-    sich im Test durch eine Attrappe ersetzen. Wirft RuntimeError, wenn
-    Netz oder AppID versagen, und ValueError, wenn es nichts zu prüfen gibt.
-    """
-    why = wolfram_support(page, p, result)
-    if why:
-        raise ValueError(why)
-    a = p.get("action")
-    report = WolframReport()
-    if page == "datentypen":
-        if a == "bool":
-            q = wl(result.formula, {})
-            report.url = browser_url(q)
-            ans = _ask(appid, {"b": q}, ask)["b"]
-            if isinstance(ans, Exception):
-                report.checks.append(Check("Wahrheitswert", "error", ours=fmt(result.value), note=str(ans)))
-            else:
-                _note(report, "Wahrheitswert", ans)
-                try:
-                    theirs = parse_wolfram_bools(ans)[0]
-                    report.checks.append(Check("Wahrheitswert", "ok" if theirs == bool(result.value) else "bad",
-                                               ours=fmt(result.value),
-                                               theirs="" if theirs == bool(result.value) else fmt(theirs)))
-                except ValueError as exc:
-                    _unreadable(report, "Wahrheitswert", fmt(result.value), ans, exc)
-        elif a == "intop":
-            x, y, op = result.a, result.b, result.op
-            qs = {"quotient": f"floor({x}/{y})", "remainder": f"mod({x}, {y})"} if op in ("//", "%", "divmod") \
-                else {"value": f"({x}) {op} ({y})"}
-            if op == "//":
-                qs = {"quotient": qs["quotient"]}
-            elif op == "%":
-                qs = {"remainder": qs["remainder"]}
-            report.url = browser_url(next(iter(qs.values())))
-            answers = _ask(appid, qs, ask)
-            names = {"quotient": ("Quotient", getattr(result, "quotient", result.value)),
-                     "remainder": ("Rest", getattr(result, "remainder", result.value)),
-                     "value": ("Ergebnis", result.value)}
-            for key, ans in answers.items():
-                label, ours = names[key]
-                check_int(report, label, int(ours), ans, label=label)
-        elif a == "base":
-            b = result.base
-            q = f"{result.number} in base {b}"
-            report.url = browser_url(q)
-            ans = _ask(appid, {"b": q}, ask)["b"]
-            if isinstance(ans, Exception):
-                report.checks.append(Check("Ziffernfolge", "error", ours=result.text, note=str(ans)))
-            else:
-                _note(report, "Ziffernfolge", ans)
-                try:
-                    theirs = parse_wolfram_base(ans).lstrip("0") or "0"
-                    ours = result.text.upper().lstrip("0") or "0"
-                    report.checks.append(Check("Ziffernfolge", "ok" if theirs == ours else "bad",
-                                               ours=result.text, theirs="" if theirs == ours else theirs))
-                except ValueError as exc:
-                    _unreadable(report, "Ziffernfolge", result.text, ans, exc)
-        elif a == "frombase":
-            q = f"{result.text}_{result.base}"
-            report.url = browser_url(q)
-            ans = _ask(appid, {"b": q}, ask)["b"]
-            check_int(report, "Dezimalzahl", int(result.number), ans, label="Dezimalzahl")
-        elif a == "repeat":
-            q = f"decimal expansion of {result.numerator}/{result.denominator}"
-            report.url = browser_url(q)
-            ans = _ask(appid, {"b": q}, ask)["b"]
-            if isinstance(ans, Exception):
-                report.checks.append(Check("Dezimalbruch", "error", ours=fmt(result.value), note=str(ans)))
-            else:
-                _note(report, "Dezimalentwicklung", ans)
-                try:
-                    check_digits(report, f"Bruch {result.numerator}/{result.denominator}",
-                                 expand_periodic(result.text), parse_wolfram_digits(ans), ans)
-                except ValueError as exc:
-                    _unreadable(report, "Dezimalbruch", fmt(result.value), ans, exc)
-        elif a == "fracbin":
-            q = f"{result.source} in base 2"
-            report.url = browser_url(q)
-            ans = _ask(appid, {"b": q}, ask)["b"]
-            if isinstance(ans, Exception):
-                report.checks.append(Check("Binärdarstellung", "error", ours=result.text, note=str(ans)))
-            else:
-                _note(report, "Binärdarstellung", ans)
-                try:
-                    theirs = parse_wolfram_base(ans)
-                    check_digits(report, "Binärdarstellung", expand_periodic(result.text), theirs, ans)
-                except ValueError as exc:
-                    _unreadable(report, "Binärdarstellung", result.text, ans, exc)
-        return report
-    if page == "logik":
-        if a in ("tt", "nf"):
-            f = result.formula
-            names = list(result.variables)
-            expr = f if a == "tt" else result.normal_form
-            _table_check_for(report, appid, "Wahrheitstabelle", expr, names, ask,
-                             "Wahrheitstabelle" if a == "tt" else f"{result.kind} hat dieselbe Tabelle wie die Formel")
-            if a == "nf" and our_vector(f, names) != our_vector(expr, names):
-                report.checks.append(Check("Normalform", "bad", note="Normalform und Formel unterscheiden sich."))
-        elif a == "equiv":
-            names = list(result.variables)
-            _table_check_for(report, appid, "f ↔ g", dk.Iff(result.f, result.g), names, ask,
-                             "f ↔ g ist überall wahr" if result.equivalent else "f ↔ g ist nicht überall wahr")
-        elif a == "impl":
-            names = list(result.variables)
-            _table_check_for(report, appid, "f → g", dk.Implies(result.f, result.g), names, ask,
-                             "f → g in allen Zeilen" if result.holds else "f → g nicht in allen Zeilen")
-        elif a == "simplify":
-            names = _vars_of(result.original)
-            _table_check_for(report, appid, "Ergebnis", result.result, names, ask,
-                             "Vereinfachte Formel hat dieselbe Tabelle")
-            if our_vector(result.result, names) != our_vector(result.original, names):
-                report.checks.append(Check("Vereinfachung", "bad", note="Ergebnis und Ausgangsformel unterscheiden sich."))
-        return report
-    if page == "kalkuel":
-        if a == "cnf":
-            names = _vars_of(result.original)
-            _table_check_for(report, appid, "KNF", result.formula, names, ask,
-                             "KNF hat dieselbe Tabelle wie die Formel")
-            if our_vector(result.formula, names) != our_vector(result.original, names):
-                report.checks.append(Check("KNF", "bad", note="KNF und Ausgangsformel unterscheiden sich."))
-        else:
-            wb = dk.big_and(result.wb_parts)
-            q = result.q
-            names = _vars_of(wb, q)
-            _table_check_for(report, appid, "WB → Q", dk.Implies(wb, q), names, ask,
-                             "WB ⊨ Q gilt (WB → Q überall wahr)" if bool(result.value)
-                             else "WB ⊨ Q gilt nicht (WB → Q nicht überall wahr)")
-        return report
-    if page == "algorithmen":
-        results = result.results if hasattr(result, "results") else {"f": result}
-        queries, meta = {}, {}
-        for name, r in results.items():
-            for tag, nn in (("at", r.n), ("next", r.n + 1)):
-                queries[f"{name}:{tag}"] = wolfram_term(r.expr, nn)
-            meta[name] = r
-        report.url = browser_url(next(iter(queries.values())))
-        answers = _ask(appid, queries, ask)
-        for name, r in meta.items():
-            check_maxn(report, f"Grösstes n für {name}" if len(meta) > 1 else "Grösstes n",
-                       r, answers[f"{name}:at"], answers[f"{name}:next"])
-            if isinstance(answers[f"{name}:at"], str):
-                _note(report, f"f({r.n})", answers[f"{name}:at"])
-        return report
-    raise ValueError(UNSUPPORTED)
 # ==========================================================================
 # Farben und Schriften
 # ==========================================================================
 
-# Werte stehen zentral in dmatkit/design.py (ElevenLabs-inspiriert, siehe README »Design«).
+# Werte stehen zentral in dmatkit/design.py (Replicate-Look, siehe README »Design«).
 LIGHT = dict(ds.APP_LIGHT)
 DARK = dict(ds.APP_DARK)
 
@@ -2016,10 +144,10 @@ def pick_font(candidates: Sequence[str], fallback: str) -> str:
 
 class Fonts:
     def __init__(self):
-        ui = pick_font(ds.UI_FONTS, "Sans Serif")
-        display = pick_font(ds.DISPLAY_FONTS, ui)
-        mono = pick_font(ds.MONO_FONTS, "Monospace")
-        self.family, self.display, self.mono_family = ui, display, mono
+        ds.register_qt_fonts()           # mitgelieferte Schriften (assets/fonts)
+        self.family = pick_font(ds.FONT_UI, "Sans Serif")
+        self.display = pick_font(ds.FONT_DISPLAY, "Serif")
+        self.mono_family = pick_font(ds.FONT_MONO, "Monospace")
         # Logik-Zeichen (∧ ∨ ¬ ⊕ ⊨ ⊢ ∀ ∃) fehlen vielen Schriften: in dieser Reihenfolge
         # wird pro Zeichen weitergesucht, bevor Qt selbst irgendeine Schrift nimmt.
         have = {f.lower() for f in QFontDatabase.families()}
@@ -2029,16 +157,16 @@ class Fonts:
 
     def f(self, size: int, weight: int = QFont.Normal,
           display: bool = False, mono: bool = False) -> QFont:
-        fam = self.mono_family if mono else (self.display if display else self.family)
+        # Überschriften ab 20 pt in der Display-Schrift (Bricolage 700), sonst Geist.
+        size = max(size, 12)
+        serif = display and size >= 20
+        fam = self.mono_family if mono else (self.display if serif else self.family)
         font = QFont(fam, size)
         font.setFamilies([fam] + [n for n in self.fallback if n != fam])
-        if display:
-            font.setWeight(QFont.Light)         # Display-Schrift immer Light (300)
-            font.setLetterSpacing(QFont.PercentageSpacing, 99)
-        else:
-            font.setWeight(QFont.Medium if weight >= QFont.DemiBold else weight)
-            if not mono:
-                font.setLetterSpacing(QFont.AbsoluteSpacing, ds.LETTER_SPACING)
+        font.setWeight(QFont.Weight(ds.DISPLAY_WEIGHT) if serif else weight)
+        if not mono:
+            font.setLetterSpacing(QFont.PercentageSpacing,
+                                  ds.DISPLAY_SPACING if serif else ds.UI_SPACING)
         return font
 
 
@@ -2442,121 +570,162 @@ def _warm_item(item: ItemVM, px: int):
 # Bausteine
 # ==========================================================================
 
-def paint_orbs(p: QPainter, spots: Sequence[tuple[float, float, float, str]], width: int, height: int):
-    """
-    Weiche Pastell-Orbs als Atmosphäre: (x, y, Radius als Anteil der Breite, Farbe).
-    Sehr geringe Deckkraft, nie als Fläche eines Bedienelements.
-    """
-    p.save()
-    p.setPen(Qt.NoPen)
-    alpha = 0.07 if T["dark"] else 0.42
-    for fx, fy, fr, color in spots:
-        r = fr * width
-        grad = QRadialGradient(QPointF(fx * width, fy * height), r)
-        c = QColor(color)
-        c.setAlphaF(alpha)
-        grad.setColorAt(0.0, c)
-        c.setAlphaF(alpha * 0.45)
-        grad.setColorAt(0.55, c)
-        c.setAlphaF(0.0)
-        grad.setColorAt(1.0, c)
-        p.setBrush(grad)
-        p.drawEllipse(QPointF(fx * width, fy * height), r, r)
-    p.restore()
-
-
-class OrbHost(QWidget):
-    """Seitenfläche (Stylesheet-Hintergrund) mit Orbs hinter dem Kopf bzw. im leeren Zustand."""
-
-    def __init__(self, spots, parent=None, active=lambda: True):
-        super().__init__(parent)
-        self.spots, self.active = spots, active
-
-    def paintEvent(self, event):
-        opt = QStyleOption()
-        opt.initFrom(self)
-        p = QPainter(self)
-        self.style().drawPrimitive(QStyle.PE_Widget, opt, p, self)
-        if self.active():
-            paint_orbs(p, self.spots, self.width(), self.height())
-
-
-ORBS_HEAD = [(0.80, 0.02, 0.22, ds.LAVENDER), (0.93, 0.10, 0.16, ds.PEACH), (0.62, 0.0, 0.13, ds.MINT)]
-ORBS_EMPTY = [(0.5, 0.18, 0.32, ds.SKY), (0.25, 0.30, 0.2, ds.ROSE), (0.78, 0.26, 0.22, ds.MINT)]
+def focus_ring(p: QPainter, rect):
+    """Fokusring (ring-focus, 2 px) um eine Pille, für selbst gezeichnete Controls."""
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(QColor(59, 130, 246, 128), 2))
+    r = QRectF(rect).adjusted(1, 1, -1, -1)
+    p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
 
 
 class Card(QFrame):
-    """Weisse Karte: Radius 16, Hairline; beim Überfahren ein ganz leiser Schatten."""
+    """Weisse Karte, Radius 10, 1px-Hairline, flach (kein Schatten)."""
 
-    def __init__(self, parent=None, pad: int = 26):
+    def __init__(self, parent=None, pad: int = 24):
         super().__init__(parent)
         self.setObjectName("card")
         self.lay = QVBoxLayout(self)
         self.lay.setContentsMargins(pad, pad, pad, pad)
         self.lay.setSpacing(0)
-        self.shadow = QGraphicsDropShadowEffect(self)
-        self.setGraphicsEffect(self.shadow)
-        self._glow = QVariantAnimation(self)
-        self._glow.setDuration(ds.T_PAGE)
-        self._glow.valueChanged.connect(self._set_glow)
-        self.restyle()
-
-    def _set_glow(self, alpha):
-        self.shadow.setColor(QColor(0, 0, 0, int(alpha)))
-
-    def _fade(self, target: int):
-        self._glow.stop()
-        self._glow.setStartValue(float(self.shadow.color().alpha()))
-        self._glow.setEndValue(float(target))
-        self._glow.start()
 
     def restyle(self):
-        x, y, blur, _alpha = ds.SHADOW_HOVER
-        self.shadow.setBlurRadius(blur)
-        self.shadow.setXOffset(x)
-        self.shadow.setYOffset(y)
-        self.shadow.setColor(QColor(0, 0, 0, 0))
+        pass                      # alles im Stylesheet (#card)
 
-    def enterEvent(self, event):
-        self._fade(0 if T["dark"] else T["shadow"])
-        super().enterEvent(event)
 
-    def leaveEvent(self, event):
-        self._fade(0)
-        super().leaveEvent(event)
+def clear_layout(lay):
+    """Entfernt alle Kinder sofort — deleteLater allein lässt sie sichtbar."""
+    while lay.count():
+        item = lay.takeAt(0)
+        widget = item.widget()
+        if widget is not None:
+            widget.hide()
+            widget.setParent(None)
+            widget.deleteLater()
+        elif item.layout():
+            clear_layout(item.layout())
+            item.layout().deleteLater()
+
+
+PARTIKEL = None          # das Partikel-Overlay des Hauptfensters (app/partikel.py)
+
+
+def funken_bei(widget: QWidget):
+    """Ein paar Funken an der rechten Kante eines Widgets (z. B. wenn ein Ergebnis erscheint)."""
+    if PARTIKEL is not None and widget.isVisible():
+        PARTIKEL.funken_bei(widget)
+
+
+class Atmosphere(QWidget):
+    """
+    Weiche warme Glows (Hero-Töne) hinter dem Seitenkopf, nur Stimmung: liegt unter allen
+    Controls, fängt keine Mausereignisse und wird nur bei Grössen- oder
+    Themenwechsel neu gemalt (als Pixmap gecacht, kostet beim Scrollen nichts).
+    """
+    HEIGHT = 380
+    # (x-Anteil, y in px, Radius in px, Farbe)
+    BLOBS = ((0.82, 40, 300, ds.ORBS[0]), (0.62, 120, 240, ds.ORBS[1]),
+             (0.96, 190, 230, ds.ORBS[2]), (0.30, 20, 210, ds.ORBS[3]))
+
+    def __init__(self, host: QWidget):
+        super().__init__(host)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self._cache: QPixmap | None = None
+        host.installEventFilter(self)
+        self._fit(host)
+
+    def _fit(self, host: QWidget):
+        self.setGeometry(0, 0, host.width(), self.HEIGHT)
+        self.lower()
+        self._cache = None
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Resize:
+            self._fit(obj)
+        return False
+
+    def restyle(self):
+        self._cache = None
+        self.update()
+
+    def paintEvent(self, _event):
+        if self._cache is None or self._cache.size() != self.size():
+            self._cache = QPixmap(self.size())
+            self._cache.fill(Qt.transparent)
+            q = QPainter(self._cache)
+            q.setPen(Qt.NoPen)
+            top = 0.24 if T["dark"] else 0.55
+            for fx, y, r, col in self.BLOBS:
+                c = QColor(col)
+                grad = QRadialGradient(QPointF(fx * self.width(), y), r)
+                c.setAlphaF(top)
+                grad.setColorAt(0.0, c)
+                c.setAlphaF(top * 0.4)
+                grad.setColorAt(0.55, c)
+                c.setAlphaF(0.0)
+                grad.setColorAt(1.0, c)
+                q.setBrush(grad)
+                q.drawEllipse(QPointF(fx * self.width(), y), r, r)
+            # nach unten ausblenden, damit kein Rand entsteht
+            fade = QLinearGradient(0, 0, 0, self.height())
+            fade.setColorAt(0.0, QColor(0, 0, 0, 255))
+            fade.setColorAt(1.0, QColor(0, 0, 0, 0))
+            q.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+            q.fillRect(self._cache.rect(), fade)
+            q.end()
+        QPainter(self).drawPixmap(0, 0, self._cache)
+
+
+def fade_in(widget: QWidget, ms: int = 200):
+    """Blendet ein Widget kurz ein; der Effekt wird danach wieder entfernt."""
+    effect = QGraphicsOpacityEffect(widget)
+    widget.setGraphicsEffect(effect)
+    anim = QPropertyAnimation(effect, b"opacity", widget)
+    anim.setDuration(ms)
+    anim.setStartValue(0.0)
+    anim.setEndValue(1.0)
+    anim.setEasingCurve(QEasingCurve.OutCubic)
+    anim.finished.connect(lambda: widget.setGraphicsEffect(None))
+    anim.start(QPropertyAnimation.DeleteWhenStopped)
 
 
 class Segmented(QWidget):
-    """Segmentierte Umschaltleiste wie in iOS; jedes Segment so breit wie sein Text."""
+    """Segmentierte Umschaltleiste; jedes Segment so breit wie sein Text (oder gleich breit mit seg_width)."""
 
     changed = Signal(int)
 
     def __init__(self, options: Sequence[str], value: int = 0,
-                 seg_width: int | None = None, parent=None, pad: int = 26):
+                 seg_width: int | None = None, parent=None, pad: int = 32):
         super().__init__(parent)
         self.options = list(options)
         self.value = value
         self.enabled = True
         self.disabled_hint = ""
-        self.font_ = FONTS.f(11)
-        metrics = QFontMetricsF(self.font_)
-        self.widths = [seg_width or int(metrics.horizontalAdvance(o)) + pad
-                       for o in self.options]
-        self.setFixedSize(sum(self.widths) + 6, 30)
+        self.fixed_w = seg_width
+        self.pad = pad
+        self.font_ = FONTS.f(13)
+        self._measure()
         self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setAccessibleName(" / ".join(self.options))
 
-    def _box(self, i: int) -> QRectF:
-        return QRectF(3 + sum(self.widths[:i]), 3, self.widths[i], self.height() - 6)
+    def _measure(self):
+        metrics = QFontMetricsF(self.font_)
+        self.widths = [self.fixed_w or int(metrics.horizontalAdvance(o)) + self.pad
+                       for o in self.options]
+        self.setFixedSize(sum(self.widths) + 6, 36)
 
     def paintEvent(self, _event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
         p.setBrush(qcolor("fill2") if not self.enabled else qcolor("fill"))
-        p.drawRoundedRect(QRectF(0, 0, self.width(), self.height()), self.height() / 2, self.height() / 2)
+        r = self.height() / 2
+        p.drawRoundedRect(QRectF(0, 0, self.width(), self.height()), r, r)
         p.setFont(self.font_)
+        x = 3
         for i, text in enumerate(self.options):
-            box = self._box(i)
+            box = QRectF(x, 3, self.widths[i], self.height() - 6)
+            x += self.widths[i]
             if i == self.value:
                 p.setBrush(qcolor("fill") if not self.enabled else qcolor("seg"))
                 p.setPen(Qt.NoPen)
@@ -2566,6 +735,18 @@ class Segmented(QWidget):
             else:
                 p.setPen(qcolor("text") if i == self.value else qcolor("sec"))
             p.drawText(box, Qt.AlignCenter, text)
+        if self.hasFocus():
+            focus_ring(p, self.rect())
+
+    def keyPressEvent(self, event):
+        step = {Qt.Key_Left: -1, Qt.Key_Right: 1}.get(event.key())
+        j = self.value + step if step else -1
+        if self.enabled and 0 <= j < len(self.options):
+            self.value = j
+            self.update()
+            self.changed.emit(j)
+        else:
+            super().keyPressEvent(event)
 
     def mousePressEvent(self, event):
         if not self.enabled:
@@ -2580,6 +761,14 @@ class Segmented(QWidget):
                     self.update()
                     self.changed.emit(i)
                 return
+
+    def set_options(self, options: Sequence[str], value: int = 0):
+        """Tauscht die Segmente aus (z. B. wenn eine Ansicht wegfällt)."""
+        self.options = list(options)
+        self.value = min(value, len(self.options) - 1)
+        self._measure()
+        self.setAccessibleName(" / ".join(self.options))
+        self.update()
 
     def set_value(self, i: int):
         self.value = i
@@ -2603,8 +792,8 @@ class Stepper(QWidget):
     def __init__(self, value: int, parent=None):
         super().__init__(parent)
         self.value = value
-        self.font_ = FONTS.f(12)
-        self.setFixedSize(96, 30)
+        self.font_ = FONTS.f(14)
+        self.setFixedSize(108, 36)
         self.setCursor(Qt.PointingHandCursor)
 
     def paintEvent(self, _event):
@@ -2612,19 +801,19 @@ class Stepper(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
         p.setBrush(qcolor("fill"))
-        p.drawRoundedRect(QRectF(0, 0, self.width(), self.height()), self.height() / 2, self.height() / 2)
+        p.drawRoundedRect(QRectF(0, 0, self.width(), self.height()), 18, 18)
         p.setFont(self.font_)
         p.setPen(qcolor("text"))
         h = self.height()
-        p.drawText(QRectF(0, 0, 32, h), Qt.AlignCenter, MINUS)
-        p.drawText(QRectF(32, 0, 32, h), Qt.AlignCenter, str(self.value))
-        p.drawText(QRectF(64, 0, 32, h), Qt.AlignCenter, "+")
+        p.drawText(QRectF(0, 0, 36, h), Qt.AlignCenter, MINUS)
+        p.drawText(QRectF(36, 0, 36, h), Qt.AlignCenter, str(self.value))
+        p.drawText(QRectF(72, 0, 36, h), Qt.AlignCenter, "+")
 
     def mousePressEvent(self, event):
-        px = event.position().x()
-        if px < 32:
+        x = event.position().x()
+        if x < 36:
             self.stepped.emit(-1)
-        elif px > 64:
+        elif x > 72:
             self.stepped.emit(1)
 
     def set_value(self, value: int):
@@ -2646,7 +835,8 @@ class Dropdown(QPushButton):
         self.placeholder = placeholder
         self.setText(f"  {placeholder or self.value}   ⌄")
         self.setCursor(Qt.PointingHandCursor)
-        self.setFixedHeight(30)
+        self.setFixedHeight(36)
+        self.setFont(FONTS.f(13))
         self.clicked.connect(self._open)
 
     def set_options(self, options: Sequence[str]):
@@ -2656,7 +846,7 @@ class Dropdown(QPushButton):
         if not self.options:
             return
         menu = QMenu(self)
-        menu.setFont(FONTS.f(11))
+        menu.setFont(FONTS.f(13))
         for opt in self.options:
             menu.addAction(opt, lambda o=opt: self._choose(o))
         menu.exec(self.mapToGlobal(QPoint(0, self.height() + 2)))
@@ -2678,10 +868,10 @@ def pill(text: str, kind: str = "primary", on_click: Callable | None = None,
     btn = QPushButton(text)
     btn.setObjectName(kind)
     btn.setCursor(Qt.PointingHandCursor)
-    btn.setFixedHeight(30 if small else 38)
-    # Qt rundet nur, wenn der Radius höchstens die halbe Höhe ist (sonst eckig)
-    btn.setStyleSheet(f"border-radius: {15 if small else 19}px;")
-    btn.setFont(FONTS.f(11 if small else 12))
+    btn.setFixedHeight(36 if small else 44)
+    if kind != "plain":
+        btn.setStyleSheet(f"border-radius: {18 if small else 22}px;")   # Pille; Qt kappt zu grosse Radien nicht
+    btn.setFont(FONTS.f(14, QFont.DemiBold if kind == "primary" else QFont.Normal))
     if on_click:
         btn.clicked.connect(on_click)
     return btn
@@ -2716,9 +906,10 @@ def wrapped(text: str, width: int, size: int = 11, color: str = "sec") -> QLabel
 
 
 def entry(text: str = "", width: int | None = None, placeholder: str = "",
-          size: int = 13, height: int = 36) -> QLineEdit:
+          size: int = 14, height: int = 40) -> QLineEdit:
     """Ein Eingabefeld im Stil der App."""
     field = QLineEdit(text)
+    field.setCursorPosition(0)           # lange Eingaben zeigen ihren Anfang, nicht das Ende
     field.setObjectName("cell")
     field.setFont(FONTS.f(size))
     field.setFixedHeight(height)
@@ -2733,16 +924,26 @@ class Badge(QLabel):
     def __init__(self, text: str, fg: str, bg: str, parent=None, small: bool = False):
         super().__init__(text, parent)
         self.fg, self.bg, self.small = fg, bg, small
-        self.setFont(FONTS.f(10 if small else 11, QFont.DemiBold))
+        self.setFont(FONTS.f(12 if small else 12, QFont.DemiBold))
         self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
         self.restyle()
 
     def restyle(self):
-        py, px = (2, 9) if self.small else (4, 14)
+        py, px = (2, 10) if self.small else (4, 14)
         radius = (QFontMetricsF(self.font()).height() + 2 * py) / 2 - 1       # Pille: halbe Höhe
         self.setStyleSheet(
             f"color: {T[self.fg]}; background: {T[self.bg]};"
             f"border-radius: {int(radius)}px; padding: {py}px {px}px;")
+
+
+def code_well(text: str) -> QLabel:
+    """Formel oder Code in einem dunklen Code-Well (JetBrains Mono, on-dark)."""
+    lb = QLabel(text)
+    lb.setObjectName("codewell")
+    lb.setFont(FONTS.f(13, mono=True))
+    lb.setWordWrap(True)
+    lb.setTextInteractionFlags(Qt.TextSelectableByMouse)
+    return lb
 
 
 def restyle_labels(root: QWidget):
@@ -2775,13 +976,8 @@ class Toast(QFrame):
         lay.addWidget(self.label)
         self.setFixedHeight(self.HEIGHT)
         self.setStyleSheet(
-            f"#toast {{ background: {T['card']}; border-radius: {ds.R_CARD}px;"
+            f"#toast {{ background: {T['card']}; border-radius: {ds.RADIUS['md']}px;"
             f"border: 1px solid {T['line']}; }}")
-        shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(26)
-        shadow.setYOffset(5)
-        shadow.setColor(QColor(0, 0, 0, 60 if not T["dark"] else 150))
-        self.setGraphicsEffect(shadow)
         self.adjustSize()
         self.setFixedWidth(max(180, self.label.sizeHint().width() + 40))
 
@@ -3096,8 +1292,8 @@ class ResultView(QScrollArea):
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.host = OrbHost(ORBS_EMPTY, active=lambda: self.vm is None and self.message[0] == "info")
-        self.host.setObjectName("cardbg")
+        self.host = QWidget()
+        self.host.setObjectName("reshost")
         self.lay = QVBoxLayout(self.host)
         self.lay.setContentsMargins(0, 0, 8, 0)
         self.lay.setSpacing(10)
@@ -3133,8 +1329,8 @@ class ResultView(QScrollArea):
         self._clear()
         self.vm = None
         self.message = ("busy", text)
-        orb = ThinkingOrb(64)
-        orb.set_colors([T["blue_hi"], T["text"], T["sec"]])
+        orb = ThinkingOrb(64, "working")
+        orb.set_dark(T["dark"])
         self.lay.addSpacing(40)
         self.lay.addWidget(orb, 0, Qt.AlignHCenter)
         self.lay.addSpacing(8)
@@ -3147,7 +1343,7 @@ class ResultView(QScrollArea):
         self.message = ("error", message)
         box = QFrame()
         box.setObjectName("errbox")
-        box.setStyleSheet(f"#errbox {{ background: {T['red_soft']}; border-radius: {ds.R_INPUT}px; }}")
+        box.setStyleSheet(f"#errbox {{ background: {T['red_soft']}; border-radius: {ds.RADIUS['sm']}px; }}")
         bl = QVBoxLayout(box)
         bl.setContentsMargins(16, 13, 16, 13)
         bl.setSpacing(4)
@@ -3187,7 +1383,7 @@ class ResultView(QScrollArea):
         for warning in vm.warnings:
             box = QFrame()
             box.setObjectName("warnbox")
-            box.setStyleSheet(f"#warnbox {{ background: {T['amber_soft']}; border-radius: {ds.R_CARD}px; }}")
+            box.setStyleSheet(f"#warnbox {{ background: {T['amber_soft']}; border-radius: {ds.RADIUS['md']}px; }}")
             bl = QVBoxLayout(box)
             bl.setContentsMargins(14, 10, 14, 10)
             bl.addWidget(RichLabel(warning, 11, "amber"))
@@ -3203,7 +1399,7 @@ class ResultView(QScrollArea):
     def _step_card(self, step: StepVM) -> QWidget:
         card = QFrame()
         card.setObjectName("stepcard")
-        card.setStyleSheet(f"#stepcard {{ background: {T['fill2']}; border-radius: {ds.R_CARD}px;"
+        card.setStyleSheet(f"#stepcard {{ background: {T['fill2']}; border-radius: {ds.RADIUS['md']}px;"
                            f"border: 1px solid {T['hair']}; }}")
         lay = QVBoxLayout(card)
         lay.setContentsMargins(16, 13, 16, 13)
@@ -3234,7 +1430,7 @@ class ResultView(QScrollArea):
     def _result_card(self, highlights: "list[ItemVM]") -> QWidget:
         card = QFrame()
         card.setObjectName("rescard")
-        card.setStyleSheet(f"#rescard {{ background: {T['blue_soft']}; border-radius: {ds.R_CARD}px; }}")
+        card.setStyleSheet(f"#rescard {{ background: {T['blue_soft']}; border-radius: {ds.RADIUS['md']}px; }}")
         lay = QVBoxLayout(card)
         lay.setContentsMargins(16, 13, 16, 14)
         lay.setSpacing(6)
@@ -3278,22 +1474,55 @@ def theme_figure(figure):
                 entry_.set_color(text)
 
 
+_ROLL: dict = {}
+
+
+def _roll_canvas(figure):
+    """Matplotlib-Leinwand: Mausrad rollt die Seite, Strg/Cmd + Mausrad zoomt (Import erst bei Bedarf)."""
+    if "cls" not in _ROLL:
+        from matplotlib.backends.backend_qtagg import FigureCanvas
+
+        class RollCanvas(FigureCanvas):
+            def wheelEvent(self, event):
+                if event.modifiers() & (Qt.ControlModifier | Qt.MetaModifier):
+                    super().wheelEvent(event)
+                else:
+                    event.ignore()
+        _ROLL["cls"] = RollCanvas
+    return _ROLL["cls"](figure)
+
+
 class PlotCanvas(QWidget):
-    """Eine Zeichnung im Fenster selbst, nicht im Browser."""
+    """
+    Eine Zeichnung im Fenster selbst, nicht im Browser — in einer Rolleiste, damit hohe
+    Bilder (Bäume, Tabellen) nicht auf Briefmarkengrösse schrumpfen.
+    """
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.canvas = None
         self.figure = None
-        self.lay = QVBoxLayout(self)
-        self.lay.setContentsMargins(0, 0, 0, 0)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(6)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget"
+                                  " { background: transparent; }")
+        outer.addWidget(self.scroll, 1)
+        inner = QWidget()
+        self.scroll.setWidget(inner)
+        self.lay = QVBoxLayout(inner)
+        self.lay.setContentsMargins(0, 0, 8, 0)
         self.lay.setSpacing(10)
-        self.empty = label("Noch keine Zeichnung — erst rechnen.", 13, "sec", wrap=True)
+        self.empty = label("Noch keine Zeichnung — erst rechnen.", 14, "sec", wrap=True)
         self.lay.addWidget(self.empty, 1, Qt.AlignCenter)
-        self.readout = label("", 11, "sec")
-        self.lay.addWidget(self.readout)
-        self.hint = label("", 11, "ter", wrap=True)
-        self.lay.addWidget(self.hint)
+        self.readout = label("", 12, "sec")
+        outer.addWidget(self.readout)
+        self.hint = label("", 12, "ter", wrap=True)
+        outer.addWidget(self.hint)
         self._drag = None
 
     @staticmethod
@@ -3306,24 +1535,35 @@ class PlotCanvas(QWidget):
 
     def show_figure(self, figure, hint: str = ""):
         """Zeigt eine Matplotlib-Figur; die vorige wird freigegeben."""
-        from matplotlib.backends.backend_qtagg import FigureCanvas
-
         self.clear()
         theme_figure(figure)
         self.figure = figure
-        self.canvas = FigureCanvas(figure)
-        self.canvas.setMinimumHeight(300)
+        self.canvas = _roll_canvas(figure)
         self.canvas.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self._fit_height()
         self.empty.hide()
-        self.lay.insertWidget(0, self.canvas, 1)
+        self.lay.insertWidget(0, self.canvas, 0, Qt.AlignTop)
         self.canvas.draw_idle()
         self.hint.setText(hint + ("  " if hint else "") +
-                          "Mausrad zoomt, Ziehen verschiebt, Doppelklick setzt zurück.")
+                          "Strg/Cmd + Mausrad zoomt, Ziehen verschiebt, Doppelklick setzt zurück.")
         self._home = [(ax, ax.get_xlim(), ax.get_ylim()) for ax in figure.axes]
         for ev, fn in (("scroll_event", self._on_scroll), ("button_press_event", self._on_press),
                        ("button_release_event", self._on_release),
                        ("motion_notify_event", self._on_move), ("axes_leave_event", self._on_leave)):
             self.canvas.mpl_connect(ev, fn)
+        QTimer.singleShot(60, lambda: funken_bei(self.canvas) if self.canvas else None)
+
+    def _fit_height(self):
+        """Höhe nach dem Seitenverhältnis der Figur: schmale Karten rollen, statt zu quetschen."""
+        if self.canvas is None or self.figure is None:
+            return
+        fw, fh = self.figure.get_size_inches()
+        width = max(480, self.scroll.viewport().width() - 12)
+        self.canvas.setFixedHeight(max(380, min(1600, int(width * fh / max(fw, 0.1)))))   # nach oben bündig, kein Rand im Bild
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_height()
 
     # Zoom, Verschieben und Koordinaten-Anzeige direkt auf der Zeichnung.
     def _on_scroll(self, ev):
@@ -3573,47 +1813,25 @@ def run_figure_job(page: str, p: dict, result, dark: bool, variant: int) -> Outc
 
 
 # ==========================================================================
-# Prüfung mit Wolfram|Alpha: der Bereich links
+# Einstellungen
 # ==========================================================================
 
-class AppIDDialog(QDialog):
-    def __init__(self, parent, current: str):
-        super().__init__(parent)
-        self.setWindowTitle("Wolfram|Alpha AppID")
-        self.setModal(True)
-        self.setFixedWidth(430)
-        self.setStyleSheet(parent.styleSheet())
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(28, 26, 28, 24)
-        lay.setSpacing(10)
-        lay.addWidget(label("AppID hinterlegen", 15, weight=QFont.DemiBold))
-        lay.addWidget(label(
-            "Eine kostenlose AppID bekommst du unter developer.wolframalpha.com. "
-            "Sie wird in deinem Benutzerordner gespeichert und nur für die "
-            "Prüfanfragen verwendet.", 11, "sec", wrap=True))
-        self.field = QLineEdit(current)
-        self.field.setObjectName("cell")
-        self.field.setFont(FONTS.f(12))
-        self.field.setFixedHeight(38)
-        self.field.setPlaceholderText("z. B. ABCDEF-GHIJKLMNOP")
-        self.field.returnPressed.connect(self.accept)
-        lay.addSpacing(6)
-        lay.addWidget(self.field)
-        lay.addSpacing(8)
-
-        row = QHBoxLayout()
-        link = pill("Seite öffnen", "plain", lambda: webbrowser.open(
-            "https://developer.wolframalpha.com/access"), small=True)
-        row.addWidget(link)
-        row.addStretch(1)
-        row.addWidget(pill("Abbrechen", "secondary", self.reject, small=True))
-        row.addWidget(pill("Speichern", "primary", self.accept, small=True))
-        lay.addLayout(row)
-
-    def key(self) -> str:
-        return self.field.text().strip()
+#: (Organisation, Anwendung) von QSettings; Tests setzen eine eigene, damit nie die echten Werte wechseln.
+SETTINGS = ("dmatkit", "app")
 
 
+def einstellung(key: str, default, typ=None):
+    """Ein Wert aus den gespeicherten Einstellungen (QSettings »dmatkit/app«)."""
+    return QSettings(*SETTINGS).value(key, default, type=typ if typ is not None else type(default))
+
+
+#: Qualitätsstufen der Animation: Anzeigename -> (Stufe in anim.QUALITIES, Faktor für die geschätzte Rechenzeit)
+ANIM_QUALITY = {"Schnell": ("low", 0.6), "Normal": ("medium", 1.0), "Scharf": ("high", 2.5)}
+
+
+# ==========================================================================
+# Prüfung mit Wolfram|Alpha: die Ansicht »Wolfram«
+# ==========================================================================
 
 class ChecksWorker(QObject):
     """Führt eine Prüffunktion aus, ohne das Fenster anzuhalten."""
@@ -3636,68 +1854,61 @@ class ChecksWorker(QObject):
 
 class WolframPanel(QWidget):
     """
-    Die Prüfung mit Wolfram|Alpha als eigene Karte.
+    Die Prüfung mit Wolfram|Alpha als eigene Ansicht der Ergebniskarte.
 
-    Sie kennt die Rechnung nicht: `build_checks(appid)` liefert die Aufgabe,
-    die im Hintergrundfaden den Bericht baut; alles andere — AppID,
-    Verbindungstest, Darstellung, Offline-Zustand — ist für jede Seite gleich.
+    Sie kennt die Rechnung nicht: `build_checks(appid)` liefert die Aufgabe, die im
+    Hintergrundfaden den Bericht baut; AppID, Darstellung und Fehler sind überall gleich.
+    Der Bericht erscheint als Urteil, Zeilen »wir / Wolfram« und auf Wunsch mit den Rohantworten.
     """
 
-    def __init__(self, build_checks, subtitle: str, parent=None):
+    def __init__(self, build_checks, subtitle: str = "", parent=None):
         super().__init__(parent)
         self.build_checks = build_checks
         self.report: WolframReport | None = None
         self.status: tuple[str, str] | None = None
-        self.unavailable = ""
         self.thread = None
         self.worker = None
+        self.show_raw = False
 
-        self.card = Card()
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        outer.addWidget(self.card)
-        lay = self.card.lay
-        lay.addWidget(label("Prüfung mit Wolfram|Alpha", 15, weight=QFont.DemiBold))
-        lay.addWidget(label(subtitle, 11, "sec", wrap=True))
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget"
+                             " { background: transparent; }")
+        outer.addWidget(scroll)
+        inner = QWidget()
+        scroll.setWidget(inner)
+        lay = QVBoxLayout(inner)
+        lay.setContentsMargins(0, 0, 8, 0)
+        lay.setSpacing(0)
+        self.sub = label(subtitle, 13, "sec", wrap=True)
+        lay.addWidget(self.sub)
         lay.addSpacing(14)
         row = QHBoxLayout()
         row.setSpacing(8)
         self.btn = pill("Jetzt prüfen", "primary", self.start)
         row.addWidget(self.btn)
-        self.btn_key = pill("AppID", "secondary", self.ask_appid, small=True)
+        self.btn_key = pill("Einstellungen", "secondary", self.ask_appid, small=True)
         row.addWidget(self.btn_key)
-        self.btn_test = pill("Verbindung testen", "plain", self.start_selftest, small=True)
-        row.addWidget(self.btn_test)
         row.addStretch(1)
         lay.addLayout(row)
         self.body = QVBoxLayout()
         self.body.setSpacing(0)
-        lay.addSpacing(6)
+        lay.addSpacing(8)
         lay.addLayout(self.body)
+        lay.addStretch(1)
         self.render()
 
     # -- Bedienung --------------------------------------------------------
 
     def ask_appid(self):
-        dialog = AppIDDialog(self.window(), load_appid())
-        if dialog.exec() == QDialog.Accepted and dialog.key():
-            try:
-                save_appid(dialog.key())
-            except OSError as exc:
-                self.status = ("bad", f"AppID nicht speicherbar: {exc}")
-            self.render()
-
-    def _run(self, job, busy_text: str):
-        self.report = None
-        self.status = ("busy", busy_text)
+        win = self.window()
+        if hasattr(win, "show_settings"):
+            win.show_settings("wolfram")
         self.render()
-        self.thread = QThread(self)
-        self.worker = ChecksWorker(job)
-        self.worker.moveToThread(self.thread)
-        self.thread.started.connect(self.worker.run)
-        self.worker.finished.connect(self._done)
-        self.worker.failed.connect(self._failed)
-        self.thread.start()
 
     def start(self):
         if self.thread is not None:
@@ -3709,18 +1920,21 @@ class WolframPanel(QWidget):
             if not appid:
                 return
         try:
-            job = self.build_checks(appid)
+            run = self.build_checks(appid)
         except (ValueError, RuntimeError) as exc:
             self.status = ("bad", str(exc))
             self.render()
             return
-        self._run(job, "Frage Wolfram|Alpha …")
-
-    def start_selftest(self):
-        if self.thread is not None:
-            return
-        appid = load_appid()
-        self._run(lambda: selftest_report(appid), "Prüfe die Verbindung …")
+        self.report = None
+        self.status = ("busy", "Frage Wolfram|Alpha …")
+        self.render()
+        self.thread = QThread(self)
+        self.worker = ChecksWorker(run)
+        self.worker.moveToThread(self.thread)
+        self.thread.started.connect(self.worker.run)
+        self.worker.finished.connect(self._done)
+        self.worker.failed.connect(self._failed)
+        self.thread.start()
 
     def _stop_thread(self):
         if self.thread is not None:
@@ -3753,120 +1967,592 @@ class WolframPanel(QWidget):
             self.report, self.status = None, None
             self.render()
 
-    def set_unavailable(self, reason: str):
-        """Sagt, warum sich diese Rechnung nicht prüfen lässt (leer: sie lässt sich prüfen)."""
-        if reason != self.unavailable:
-            self.unavailable = reason
-            self.render()
+    def set_subtitle(self, text: str):
+        self.sub.setText(text)
 
     # -- Darstellung ------------------------------------------------------
 
-    def render(self):
-        while self.body.count():
-            item = self.body.takeAt(0)
-            # Nach setParent(None) gibt das Element den Verweis nicht mehr
-            # heraus — darum vorher festhalten.
-            widget = item.widget()
-            if widget is not None:
-                widget.hide()
-                widget.setParent(None)
-                widget.deleteLater()
-        self.btn_key.setText("AppID ändern" if load_appid() else "AppID")
+    def _banner(self, report) -> QFrame:
+        tone = {"ok": ("green", "green_soft", "✓"), "bad": ("red", "red_soft", "✕"),
+                "warn": ("amber", "amber_soft", "!")}[report.verdict]
+        ok = sum(c.status == "ok" for c in report.checks)
+        zaehlbar = sum(c.status in ("ok", "bad") for c in report.checks)
+        box = QFrame()
+        box.setStyleSheet(f"QFrame {{ background: {T[tone[1]]}; border-radius: 12px; }}"
+                          " QLabel { background: transparent; }")
+        lay = QHBoxLayout(box)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(14)
+        mark = label(tone[2], 20, tone[0], weight=QFont.Bold)
+        mark.setFixedWidth(28)
+        lay.addWidget(mark)
+        col = QVBoxLayout()
+        col.setSpacing(2)
+        col.addWidget(label(report.headline, 15, tone[0], weight=QFont.DemiBold, wrap=True))
+        if zaehlbar:
+            col.addWidget(label(f"{ok} von {zaehlbar} Prüfpunkten stimmen überein.", 12, "sec"))
+        lay.addLayout(col, 1)
+        return box
 
+    def _zeile(self, check) -> QFrame:
+        farbe = {"ok": "green", "bad": "red", "info": "sec", "error": "amber"}[check.status]
+        glyph = {"ok": "✓", "bad": "✕", "info": "•", "error": "!"}[check.status]
+        box = QFrame()
+        box.setObjectName("wzeile")
+        box.setStyleSheet(f"#wzeile {{ background: {T['fill']}; border-radius: 10px; }}"
+                          " QLabel { background: transparent; }")
+        lay = QHBoxLayout(box)
+        lay.setContentsMargins(14, 10, 14, 10)
+        lay.setSpacing(12)
+        mark = label(glyph, 14, farbe, weight=QFont.Bold)
+        mark.setFixedWidth(18)
+        lay.addWidget(mark, 0, Qt.AlignTop)
+        left = QVBoxLayout()
+        left.setSpacing(2)
+        left.addWidget(label(check.name, 13, weight=QFont.DemiBold, wrap=True))
+        if check.note:
+            left.addWidget(label(check.note, 12, "ter", wrap=True))
+        lay.addLayout(left, 1)
+        if check.ours or check.theirs:
+            vals = QVBoxLayout()
+            vals.setSpacing(2)
+            vals.addWidget(label(f"wir      {check.ours}", 12, mono=True))
+            if check.theirs or check.status == "ok":
+                vals.addWidget(label(f"Wolfram  {check.theirs or check.ours}", 12,
+                                     "red" if check.status == "bad" else "text", mono=True))
+            lay.addLayout(vals)
+        return box
+
+    def render(self):
+        clear_layout(self.body)
+        self.btn_key.setText("Einstellungen")
         if self.status:
             level, text = self.status
             color = {"busy": "sec", "bad": "red", "ok": "green"}[level]
-            self.body.addSpacing(12)
-            box = QFrame()
-            box.setObjectName("wolferr" if level == "bad" else "wolfbusy")
+            self.body.addSpacing(8)
+            self.body.addWidget(label(text, 13, color, wrap=True))
             if level == "bad":
-                box.setStyleSheet(f"#wolferr {{ background: {T['red_soft']}; border-radius: {ds.R_CARD}px; }}")
-            bl = QVBoxLayout(box)
-            bl.setContentsMargins(14, 10, 14, 10)
-            bl.addWidget(label(text, 11, color, wrap=True))
-            if level == "bad":
-                bl.addWidget(label("Die Rechnung selbst ist davon nicht betroffen — "
-                                   "nur die Gegenprobe fehlt.", 10, "ter", wrap=True))
-            self.body.addWidget(box)
+                self.body.addWidget(label("Die Rechnung selbst ist davon nicht betroffen — "
+                                          "nur die Gegenprobe fehlt.", 12, "ter", wrap=True))
             self.btn.setEnabled(level != "busy")
             self.btn.setText("Prüfe …" if level == "busy" else "Jetzt prüfen")
             return
 
-        self.btn.setEnabled(not self.unavailable)
+        self.btn.setEnabled(True)
         self.btn.setText("Jetzt prüfen")
-        self.btn.setToolTip(self.unavailable)
         if self.report is None:
-            if self.unavailable:
-                self.body.addSpacing(12)
-                self.body.addWidget(label(self.unavailable, 11, "ter", wrap=True))
-            elif not load_appid():
-                self.body.addSpacing(12)
+            if not load_appid():
+                self.body.addSpacing(8)
                 self.body.addWidget(label(
-                    "Dafür braucht es einmalig eine kostenlose AppID.",
-                    11, "ter", wrap=True))
+                    "Dafür braucht es einmalig eine kostenlose AppID — "
+                    "unter »Einstellungen« eintragen.", 13, "ter", wrap=True))
             return
 
         report = self.report
-        self.body.addSpacing(14)
-        tone = {"ok": ("green", "green_soft"), "bad": ("red", "red_soft"),
-                "warn": ("amber", "amber_soft")}[report.verdict]
-        mark = {"ok": "✓", "bad": "✕", "warn": "!"}[report.verdict]
-        self.body.addWidget(Badge(f"{mark}  {report.headline}", *tone))
-        self.body.addSpacing(10)
-
+        self.body.addSpacing(8)
+        self.body.addWidget(self._banner(report))
+        self.body.addSpacing(12)
         for check in report.checks:
-            glyph = {"ok": "✓", "bad": "✕", "info": "•", "error": "!"}[check.status]
-            color = {"ok": "green", "bad": "red", "info": "sec", "error": "amber"}[check.status]
-            row = QHBoxLayout()
-            row.setSpacing(8)
-            row.addWidget(label(glyph, 11, color, weight=QFont.DemiBold), 0, Qt.AlignTop)
-            text = check.name
-            if check.theirs and check.theirs != check.ours:
-                text += f":  wir {check.ours}, Wolfram {check.theirs}"
-            elif check.ours:
-                text += f":  {check.ours}"
-            row.addWidget(label(text, 11, wrap=True), 1)
-            holder = QWidget()
-            holder.setLayout(row)
-            self.body.addWidget(holder)
-            if check.note:
-                self.body.addWidget(label("     " + check.note, 10, "ter", wrap=True))
+            self.body.addWidget(self._zeile(check))
+            self.body.addSpacing(6)
 
+        links = QHBoxLayout()
+        links.setSpacing(8)
         if report.texts:
-            self.body.addSpacing(12)
-            self.body.addWidget(label("Wolframs Antworten", 11, "sec"))
-            self.body.addSpacing(4)
-            for name, text in report.texts[:6]:
-                self.body.addWidget(label(f"{name}:", 10, "ter"))
-                self.body.addWidget(label("  " + text.replace("-", MINUS), 11, mono=True, wrap=True))
-
+            links.addWidget(pill("Wolframs Antworten ausblenden" if self.show_raw
+                                 else "Wolframs Antworten zeigen", "secondary",
+                                 self._toggle_raw, small=True))
         if report.url:
-            self.body.addSpacing(10)
-            row = QHBoxLayout()
-            row.addWidget(pill("Bei Wolfram öffnen", "plain",
-                               lambda: webbrowser.open(report.url), small=True))
-            row.addStretch(1)
-            holder = QWidget()
-            holder.setLayout(row)
-            self.body.addWidget(holder)
+            btn = pill("Bei Wolfram öffnen", "plain", small=True)
+            btn.clicked.connect(lambda: webbrowser.open(report.url))
+            links.addWidget(btn)
+        links.addStretch(1)
+        holder = QWidget()
+        holder.setLayout(links)
+        self.body.addSpacing(10)
+        self.body.addWidget(holder)
+        if self.show_raw:
+            for name, text in report.texts[:8]:
+                self.body.addSpacing(8)
+                self.body.addWidget(label(name, 12, "sec", weight=QFont.DemiBold))
+                self.body.addWidget(code_well(text.replace("-", MINUS)))
+
+    def _toggle_raw(self):
+        self.show_raw = not self.show_raw
+        self.render()
 
     def restyle(self):
-        self.card.restyle()
         self.render()
 
     def shutdown(self):
         self._stop_thread()
 
 
+# ==========================================================================
+# Animation: Abspieler, Hintergrund-Rendern, Ansicht
+# ==========================================================================
+
+def manim_state() -> tuple[bool, str]:
+    """(bereit, Begründung) — einmal zentral statt an jeder Karte neu."""
+    if dk_anim is None:
+        return False, "Das Modul grafik.anim lässt sich nicht laden."
+    return dk_anim.manim_available()
+
+
+def playable(video: Path) -> Path:
+    """
+    Schreibt das MP4 ohne B-Frames neu: manche Dateien der Engine haben Zeitstempel (pts < dts),
+    an denen QtMultimedia scheitert — das Bild bleibt leer. Ohne ffmpeg bleibt die Datei, wie sie ist.
+    """
+    if shutil.which("ffmpeg") is None:
+        return video
+    fixed = video.with_name(video.stem + "-ok.mp4")
+    r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-c:v", "libx264",
+                        "-bf", "0", "-crf", "16", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+                        str(fixed)], capture_output=True, text=True)
+    return fixed if r.returncode == 0 and fixed.exists() else video
+
+
+class AnimationWorker(QObject):
+    """Rendert einen Manim-Auftrag, ohne das Fenster zu blockieren."""
+
+    progress = Signal(int, str)
+    finished = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, job, out_dir: Path):
+        super().__init__()
+        self.job, self.out_dir = job, out_dir
+
+    def run(self):
+        try:
+            path = dk_anim.render(self.job, out_dir=self.out_dir,
+                                  progress=lambda p, t: self.progress.emit(p, t))
+            self.finished.emit(str(playable(Path(path))))
+        except Exception as exc:                 # die Engine wirft vielerlei
+            self.failed.emit(str(exc))
+
+
+class MoviePlayer(QWidget):
+    """
+    Spielt das gerenderte MP4 über QtMultimedia ab. Die Bilder kommen über einen QVideoSink in
+    ein QLabel: QVideoWidget bleibt auf macOS in Scroll-Ansichten leer.
+    """
+
+    clicked = Signal()
+    ASPECT = 9 / 16              # die Engine rendert im Breitbild; danach richtet sich die Höhe
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.path = ""
+        self.player = None
+        self.audio = None
+        self.sink = None
+        self.aspect = self.ASPECT
+        self.frames = 0
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(10)
+        self.screen = QLabel()
+        self.screen.setAlignment(Qt.AlignCenter)
+        self.screen.setMinimumHeight(150)
+        self.screen.setStyleSheet(f"background: {T['fill2']}; border-radius: 12px;")
+        lay.addWidget(self.screen)
+        controls = QHBoxLayout()
+        controls.setSpacing(8)
+        self.btn_play = pill("Pause", "secondary", self.toggle, small=True)
+        controls.addWidget(self.btn_play)
+        self.btn_restart = pill("Von vorn", "secondary", self.restart, small=True)
+        controls.addWidget(self.btn_restart)
+        controls.addStretch(1)
+        self.lbl_info = label("", 12, "ter")
+        controls.addWidget(self.lbl_info)
+        lay.addLayout(controls)
+
+    @property
+    def loaded(self) -> bool:
+        return self.player is not None
+
+    def load(self, path: str, note: str = ""):
+        self.stop()
+        if not HAS_VIDEO:
+            self.screen.setText("QtMultimedia fehlt — die Datei lässt sich über »Im Player öffnen« ansehen.")
+            return
+        player = QMediaPlayer(self)
+        self.audio = QAudioOutput(self)
+        self.audio.setMuted(True)               # die Animation hat keinen Ton
+        player.setAudioOutput(self.audio)
+        self.sink = QVideoSink(self)
+        self.sink.videoFrameChanged.connect(self._frame)
+        player.setVideoSink(self.sink)
+        player.setLoops(QMediaPlayer.Infinite)
+        player.errorOccurred.connect(self._video_failed)
+        player.setSource(QUrl.fromLocalFile(path))
+        self.player, self.path = player, path
+        self.rescale()
+        player.play()
+        self.btn_play.setText("Pause")
+        self.lbl_info.setText(note)
+
+    def _frame(self, frame):
+        """Ein Videobild übernehmen; das Seitenverhältnis kommt vom Bild selbst."""
+        img = frame.toImage()
+        if img.isNull() or img.width() == 0:
+            return
+        self.frames += 1
+        aspect = img.height() / img.width()
+        if abs(aspect - self.aspect) > 1e-3:
+            self.aspect = aspect
+            self.rescale()
+        dpr = self.devicePixelRatioF()
+        pix = QPixmap.fromImage(img).scaledToWidth(
+            max(1, int(self.screen.width() * dpr)), Qt.SmoothTransformation)
+        pix.setDevicePixelRatio(dpr)
+        self.screen.setPixmap(pix)
+
+    def _video_failed(self, _error, text: str):
+        self._drop_player()
+        self.screen.setText(f"Die Animation lässt sich nicht abspielen: {text}")
+
+    def rescale(self):
+        # Die Höhe aus der Breite ableiten, sonst bleiben Balken über und unter dem Bild stehen.
+        width = max(220, self.width() - 4)
+        self.screen.setFixedHeight(max(150, int(width * self.aspect)))
+        self.updateGeometry()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.player is not None:
+            self.rescale()
+
+    def mouseReleaseEvent(self, event):
+        if self.loaded and self.screen.geometry().contains(event.position().toPoint()):
+            self.clicked.emit()
+
+    def toggle(self):
+        if self.player is None:
+            return
+        running = self.player.playbackState() == QMediaPlayer.PlayingState
+        self.player.pause() if running else self.player.play()
+        self.btn_play.setText("Abspielen" if running else "Pause")
+
+    def restart(self):
+        if self.player is not None:
+            self.player.setPosition(0)
+            self.player.play()
+            self.btn_play.setText("Pause")
+
+    def _drop_player(self):
+        if self.player is not None:
+            try:
+                self.player.errorOccurred.disconnect(self._video_failed)
+            except (RuntimeError, TypeError):
+                pass
+            self.player.stop()
+            self.player.setVideoSink(None)
+            self.player.deleteLater()
+            self.player = None
+        if self.audio is not None:
+            self.audio.deleteLater()
+            self.audio = None
+
+    def stop(self):
+        self._drop_player()
+        self.path = ""
+        self.frames = 0
+        self.screen.clear()
+
+    def restyle(self):
+        self.screen.setStyleSheet(f"background: {T['fill2']}; border-radius: 12px;")
+
+
+class AnimationWindow(QDialog):
+    """Die Animation in voller Grösse."""
+
+    def __init__(self, parent, path: str, title: str):
+        super().__init__(parent)
+        self.setWindowTitle("Animation")
+        self.setModal(True)
+        self.setStyleSheet(parent.styleSheet())
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(12)
+        head = QHBoxLayout()
+        head.addWidget(label(title, 14, weight=QFont.DemiBold))
+        head.addStretch(1)
+        head.addWidget(pill("Schliessen", "plain", self.accept, small=True))
+        lay.addLayout(head)
+        self.player = MoviePlayer()
+        lay.addWidget(self.player, 1)
+        screen = parent.screen().availableGeometry()
+        width = min(int(screen.width() * 0.85), 1400)
+        self.resize(width, int(width * MoviePlayer.ASPECT) + 120)
+        self.player.load(path, title)
+
+    def done(self, result):
+        self.player.stop()
+        super().done(result)
+
+
+class AnimationPane(QWidget):
+    """
+    Die Ansicht »Animation«. Die Seite liefert drei Rückrufe: `anim_scenes()` (Filme zur
+    gewählten Rechnung: Beschriftung -> Schlüssel), `build_job(film, qualität)` (Auftrag oder ein
+    Satz, warum es nichts zu zeigen gibt) und `anim_key()` (Fingerabdruck der Eingabe, damit ein
+    veralteter Film als solcher gekennzeichnet wird).
+    """
+
+    def __init__(self, page, parent=None):
+        super().__init__(parent)
+        self.page = page
+        self.scenes: dict[str, str] = {}
+        self.scene = "rechenweg"
+        self.quality = einstellung("anim_qualitaet", "Normal")
+        if self.quality not in ANIM_QUALITY:
+            self.quality = "Normal"
+        self.thread = None
+        self.worker = None
+        self.out_dir: Path | None = None
+        self.stamp = None
+        self.ready, why = manim_state()
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.sub = label("Zeigt die Rechnung als kurzen Film, gerendert mit manimgx im Hintergrund.",
+                         13, "sec", wrap=True)
+        lay.addWidget(self.sub)
+        lay.addSpacing(14)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.pick = Dropdown(["Rechenweg"], value="Rechenweg")
+        self.pick.setMinimumWidth(240)
+        self.pick.picked.connect(self._set_scene)
+        row.addWidget(self.pick)
+        self.quality_pick = Dropdown(list(ANIM_QUALITY), value=self.quality)
+        self.quality_pick.setFixedWidth(130)
+        self.quality_pick.picked.connect(self._set_quality)
+        row.addWidget(self.quality_pick)
+        row.addStretch(1)
+        lay.addLayout(row)
+        row2 = QHBoxLayout()
+        row2.setSpacing(8)
+        self.btn = pill("Rendern", "primary", self.render)
+        row2.addWidget(self.btn)
+        self.btn_big = pill("Gross anzeigen", "secondary", self.show_big, small=True)
+        self.btn_big.hide()
+        row2.addWidget(self.btn_big)
+        self.btn_open = pill("Im Player öffnen", "plain", self.open_external, small=True)
+        self.btn_open.hide()
+        row2.addWidget(self.btn_open)
+        row2.addStretch(1)
+        lay.addSpacing(10)
+        lay.addLayout(row2)
+        self.hint = label("", 12, "ter", wrap=True)
+        lay.addWidget(self.hint)
+        self.bar = QProgressBar()
+        self.bar.setObjectName("progress")
+        self.bar.setTextVisible(False)
+        self.bar.setFixedHeight(6)
+        self.bar.hide()
+        lay.addSpacing(10)
+        lay.addWidget(self.bar)
+        self.orb = ThinkingOrb(64, "working")
+        self.orb.set_dark(T["dark"])
+        self.orb.hide()
+        lay.addWidget(self.orb, alignment=Qt.AlignLeft)
+        self.status = label("", 13, "sec", wrap=True)
+        lay.addWidget(self.status)
+        self.player = MoviePlayer()
+        self.player.hide()
+        self.player.clicked.connect(self.show_big)
+        lay.addSpacing(12)
+        lay.addWidget(self.player)
+        lay.addStretch(1)
+        if not self.ready:
+            self.sub.setText(f"{why}\n\nSo kommt sie dazu:\n"
+                             f"{dk_anim.INSTALL_HINT if dk_anim else 'pip install manimgx'}")
+            for w in (self.pick, self.quality_pick, self.btn):
+                w.hide()
+
+    # -- Auswahl ----------------------------------------------------------
+
+    def set_scenes(self, scenes: dict[str, str]):
+        """Die Filme der gewählten Rechnung; die bisherige Wahl bleibt, wenn es sie noch gibt."""
+        if scenes == self.scenes:
+            return
+        self.scenes = dict(scenes)
+        keys = list(self.scenes.values())
+        if self.scene not in keys:
+            self.scene = keys[0] if keys else "rechenweg"
+            self.stop_movie()
+        self.pick.set_options(list(self.scenes))
+        self.pick.set_value(next((k for k, v in self.scenes.items() if v == self.scene), "Rechenweg"))
+        self.refresh()
+
+    def _set_scene(self, name: str):
+        self.scene = self.scenes[name]
+        self.refresh()
+
+    def _set_quality(self, name: str):
+        self.quality = name
+        self.refresh()
+
+    def refresh(self):
+        """Prüft, ob der gezeigte Film noch zur Eingabe passt."""
+        if not self.ready:
+            return
+        busy = self.thread is not None
+        self.btn.setEnabled(not busy)
+        if busy:
+            return
+        if self.player.loaded and self.stamp is not None:
+            self.hint.setText("" if self.stamp == self._stamp_now() else
+                              "Zeigt einen früheren Stand. Neu rendern übernimmt die jetzige Eingabe.")
+            return
+        self.hint.setText(f"Ungefähr {self.estimate()} Sekunden Rechenzeit — das Rendern läuft im "
+                          "Hintergrund, die App bleibt bedienbar.")
+
+    def estimate(self) -> int:
+        return int(30 * ANIM_QUALITY[self.quality][1])
+
+    def _stamp_now(self):
+        return (self.page.anim_key(), self.scene, self.quality, T["dark"])
+
+    # -- Rendern ----------------------------------------------------------
+
+    def render(self):
+        if not self.ready or self.thread is not None:
+            return
+        try:
+            job = self.page.build_job(self.scene, ANIM_QUALITY[self.quality][0])
+        except Exception as exc:
+            self._fail(str(exc))
+            return
+        if isinstance(job, str):              # nichts zu zeigen, mit Grund
+            self._fail(job)
+            return
+        if self.out_dir is None:
+            self.out_dir = Path(tempfile.mkdtemp(prefix="dmatkit-anim-"))
+        target = self.out_dir / f"{self.scene}-{self.quality}-{int(time.time() * 1000)}"
+        self.stop_movie()
+        self.btn.setEnabled(False)
+        self.hint.setText("")
+        self.bar.setRange(0, 100)
+        self.bar.setValue(2)
+        self.bar.show()
+        self.orb.set_dark(T["dark"])
+        self.orb.show()
+        self.status.setText("Animation startet …")
+        self.thread = QThread(self)
+        self.worker = AnimationWorker(job, target)
+        self.worker.moveToThread(self.thread)
+        self.thread.started.connect(self.worker.run)
+        self.worker.progress.connect(self._progress)
+        self.worker.finished.connect(self._done)
+        self.worker.failed.connect(self._fail)
+        self.thread.start()
+
+    def _progress(self, percent: int, text: str):
+        self.bar.setValue(percent)
+        self.status.setText(f"{text} {percent} %" if percent < 100 else text)
+
+    def _finish_thread(self):
+        if self.thread is not None:
+            self.thread.quit()
+            self.thread.wait()
+            self.thread = None
+        self.worker = None
+        self.bar.hide()
+        self.orb.hide()
+        self.btn.setEnabled(True)
+
+    def _done(self, path: str):
+        self._finish_thread()
+        self.stamp = self._stamp_now()
+        self.status.setText("")
+        self.movie_path = path
+        size = Path(path).stat().st_size / 1e6
+        self.player.show()
+        self.player.load(path, f"{size:.1f} MB — zum Vergrössern anklicken")
+        self.btn_big.setVisible(HAS_VIDEO)
+        self.btn_open.show()
+        funken_bei(self.btn)
+
+    def _fail(self, message: str):
+        self._finish_thread()
+        self.status.setText(message.splitlines()[0] if message else "Das Rendern ist fehlgeschlagen.")
+        self.stop_movie()
+
+    def stop_movie(self):
+        self.player.stop()
+        self.player.hide()
+        self.btn_big.hide()
+        self.btn_open.hide()
+        self.stamp = None
+        self.movie_path = ""
+
+    movie_path = ""
+
+    def show_big(self):
+        if self.player.loaded and self.player.path:
+            AnimationWindow(self.window(), self.player.path, self.pick.value).exec()
+
+    def open_external(self):
+        if self.movie_path:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(self.movie_path))
+
+    def wait(self, ms: int = 240000):
+        """Wartet auf ein laufendes Rendern (für Tests)."""
+        end = time.time() + ms / 1000
+        while self.thread is not None and time.time() < end:
+            QApplication.processEvents()
+            time.sleep(0.02)
+        QApplication.processEvents()
+
+    # -- Thema und Aufräumen ----------------------------------------------
+
+    def restyle(self):
+        self.player.restyle()
+        self.orb.set_dark(T["dark"])
+        self.refresh()
+
+    def shutdown(self):
+        """Beendet einen laufenden Lauf, damit das Fenster schliessen kann."""
+        if self.thread is not None:
+            self.thread.quit()
+            self.thread.wait(3000)
+            self.thread = None
+        self.player.stop()
+        if self.out_dir is not None:
+            shutil.rmtree(self.out_dir, ignore_errors=True)
+            self.out_dir = None
+
 
 # ==========================================================================
-# Die Ergebniskarte: Rechenweg und Zeichnung
+# Die Ergebniskarte: Rechenweg, Zeichnung, Animation, Wolfram
 # ==========================================================================
+
+TAB_NAMES = {0: "Rechenweg", 1: "Zeichnung", 2: "Animation", 3: "Wolfram"}
+
 
 def show_view(page, index: int):
     """Schaltet die Ergebniskarte um, auch wenn der Nutzer nichts geklickt hat."""
-    page.seg_out.set_value(index)
+    if index not in page.tabs:
+        index = 0
+    page.seg_out.set_value(page.tabs.index(index))
     page.stack_out.setCurrentIndex(index)
+
+
+def update_tabs(page, plot: bool, anim: bool, wolfram: bool):
+    """Zeigt nur die Ansichten, die es für diese Rechnung gibt."""
+    tabs = [0] + ([1] if plot else []) + ([2] if anim else []) + ([3] if wolfram else [])
+    if tabs == page.tabs:
+        return
+    now = page.stack_out.currentIndex()
+    page.tabs = tabs
+    page.seg_out.set_options([TAB_NAMES[t] for t in tabs])
+    show_view(page, now if now in tabs else 0)
 
 
 class CodeEdit(QPlainTextEdit):
@@ -3886,143 +2572,29 @@ class CodeEdit(QPlainTextEdit):
 
 
 # ==========================================================================
-# Eine Seite: Eingabe links, Ergebnis rechts
+# Eine Seite: Rechnung und Eingabe links, Ergebnis rechts
 # ==========================================================================
 
 HISTORY_LIMIT = 10
 
 
-class AnimationPane(QWidget):
+class ToolPage(QWidget):
     """
-    Die Ansicht »Animation«: rendert den Rechenweg des aktuellen Ergebnisses mit
-    manimgx (sonst Manim CE) und spielt das Video ab. Das Rendern läuft in einem
-    eigenen Faden, die Engine selbst in einem eigenen Prozess.
-    """
+    Gemeinsames Gerüst der Rechenseiten (SW1 bis SW12).
 
-    progressed = Signal(int, str)
-    finished = Signal(object, str)          # (Pfad oder None, Fehlertext)
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.result = None
-        self.figure_source: Callable | None = None   # liefert die Figur zur Rechnung oder None
-        self.path: Path | None = None
-        self.busy = False
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(10)
-        self.hint = label("", 11, "sec", wrap=True)
-        lay.addWidget(self.hint)
-        row = QHBoxLayout()
-        row.setSpacing(10)
-        self.btn = pill("Animation erstellen", "primary", self.start, small=True)
-        row.addWidget(self.btn)
-        self.btn_open = pill("Im Player öffnen", "plain", self.open_external, small=True)
-        self.btn_open.hide()
-        row.addWidget(self.btn_open)
-        self.status = label("", 11, "ter")
-        row.addWidget(self.status)
-        row.addStretch(1)
-        lay.addLayout(row)
-        self.player = None
-        self.video = None
-        if HAS_VIDEO:
-            self.video = QVideoWidget()
-            self.video.setMinimumHeight(260)
-            self.video.hide()
-            self.player = QMediaPlayer(self)
-            self.player.setAudioOutput(QAudioOutput(self))
-            self.player.setVideoOutput(self.video)
-            self.player.setLoops(QMediaPlayer.Loops.Infinite)
-            lay.addWidget(self.video, 1)
-        else:
-            lay.addStretch(1)
-        self.progressed.connect(lambda pct, text: self.status.setText(f"{text} {pct} %"))
-        self.finished.connect(self._finished)
-        self.set_result(None)
-
-    def set_result(self, result):
-        """Neues Ergebnis (oder None nach einem Fehler): altes Video verwerfen."""
-        self.result, self.path = result, None
-        if self.player is not None:
-            self.player.stop()
-            self.video.hide()
-        self.btn_open.hide()
-        self.status.setText("")
-        ok, why = dk_anim.manim_available() if dk_anim else (False, "Das Modul grafik.anim lässt sich nicht laden.")
-        if not ok:
-            self.hint.setText(f"{why}\n{dk_anim.INSTALL_HINT if dk_anim else 'pip install manimgx'}")
-        elif result is None:
-            self.hint.setText("Erst rechnen, dann gibt es einen Rechenweg zum Animieren.")
-        else:
-            self.hint.setText("Zeigt den Rechenweg Schritt für Schritt als Video, gerendert mit manimgx.")
-        self.btn.setEnabled(ok and result is not None and not self.busy)
-
-    def start(self):
-        if self.busy or self.result is None or dk_anim is None:
-            return
-        self.busy = True
-        self.btn.setEnabled(False)
-        self.status.setText("Animation startet …")
-        result, source = self.result, self.figure_source
-        theme = dk_anim.Theme.dark() if T["dark"] else dk_anim.Theme()
-
-        def work():
-            try:
-                # Dieselbe Zeichnung wie im Reiter »Zeichnung«; gibt es keine, bleibt es beim Rechenweg.
-                figure = source() if source else None
-                job = dk_anim.job_from_result(result, quality="medium", theme=theme, figure=figure)
-                self.finished.emit(dk_anim.render(job, progress=self.progressed.emit), "")
-            except Exception as exc:                 # Fehlertext zeigen, nie den Faden beenden
-                self.finished.emit(None, str(exc))
-
-        threading.Thread(target=work, daemon=True).start()
-
-    def _finished(self, path, error: str):
-        self.busy = False
-        self.btn.setEnabled(self.result is not None)
-        if path is None:
-            self.status.setText(error.splitlines()[0] if error else "Das Rendern ist fehlgeschlagen.")
-            return
-        self.path = Path(path)
-        self.status.setText("Fertig.")
-        self.btn_open.show()
-        if self.player is not None:
-            self.video.show()
-            self.player.setSource(QUrl.fromLocalFile(str(self.path)))
-            self.player.play()
-        else:
-            self.open_external()
-
-    def open_external(self):
-        if self.path is not None:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.path)))
-
-    def restyle(self):
-        restyle_labels(self)
-
-    def shutdown(self):
-        if self.player is not None:
-            self.player.stop()
-
-
-class ToolPage(OrbHost):
-    """
-    Gemeinsames Gerüst der neun Seiten.
-
-    Links die Aufgabe (Rechnung wählen, Felder ausfüllen) und die Prüfung mit
-    Wolfram|Alpha, rechts die Ergebniskarte. Was eine Seite kann, steht als Daten
-    in `PAGES`: die Seite baut ihr Formular aus den Feldlisten selbst.
+    Links die Rechnung (Auswahl, Felder), rechts die Ergebniskarte mit den Ansichten
+    Rechenweg, Zeichnung, Animation und Wolfram — jede nur, wenn es sie für diese Rechnung gibt.
+    Was eine Seite kann, steht als Daten in `PAGES`: das Formular entsteht aus den Feldlisten.
     """
 
     def __init__(self, window, key: str, parent=None):
-        super().__init__(ORBS_HEAD, parent)
+        super().__init__(parent)
         self.setObjectName("page")
         self.KEY = key
         self.spec = PAGES[key]
         self.window_ = window
         self.p: dict = dict(DEFAULTS[key])
-        self.decimal = False
+        self.decimal = einstellung("dezimal", False, bool)
         self.result = None
         self.result_p: dict = {}
         self.vm: ResultVM | None = None
@@ -4036,70 +2608,73 @@ class ToolPage(OrbHost):
         self.inputs: dict[str, QWidget] = {}
         self.previews: dict[str, QLabel] = {}
         self.figure_job_id = 0
+        self.tabs = [0]
+        self.wolfram_why = ""
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(40, 32, 40, 32)
+        outer.setContentsMargins(32, 28, 32, 32)
         outer.setSpacing(0)
-        outer.addWidget(label(self.spec.title, 32, display=True))
+        outer.addWidget(label(self.spec.week, 12, "ter", weight=QFont.DemiBold))
         outer.addSpacing(4)
-        outer.addWidget(label(self.spec.lede, 13, "sec", display=True, wrap=True))
+        outer.addWidget(label(self.spec.title, 40, weight=QFont.Bold, display=True))
+        outer.addSpacing(8)
+        outer.addWidget(label(self.spec.lede, 16, "sec", wrap=True))
         outer.addSpacing(24)
-
-        columns = QHBoxLayout()
-        columns.setSpacing(24)
-        outer.addLayout(columns, 1)
-
-        # Links: eigene Rolle, damit lange Prüfberichte scrollen, ohne die Ergebniskarte zu dehnen.
-        self.left_scroll = QScrollArea()
-        self.left_scroll.setWidgetResizable(True)
-        self.left_scroll.setFrameShape(QFrame.NoFrame)
-        self.left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.left_scroll.setFixedWidth(540)
-        left_host = QWidget()
-        left_host.setObjectName("page")
-        self.left_scroll.setWidget(left_host)
-        left = QVBoxLayout(left_host)
-        left.setContentsMargins(0, 0, 14, 8)
-        left.setSpacing(18)
-        columns.addWidget(self.left_scroll)
+        cols = QHBoxLayout()
+        cols.setSpacing(24)
+        outer.addLayout(cols, 1)
+        left = QVBoxLayout()
+        left.setSpacing(16)
+        cols.addLayout(left, 5)
         right = QVBoxLayout()
-        right.setSpacing(18)
-        columns.addLayout(right, 1)
+        cols.addLayout(right, 6)
 
+        self._build_ops_card(left)
         self._build_input_card(left)
-        self.wolfram = WolframPanel(self._wolfram_run, wolfram_subtitle(self.KEY))
-        left.addWidget(self.wolfram)
         left.addStretch(1)
         self._build_output_card(right)
         self.sync_widgets()
+        self.anim.set_scenes(self.anim_scenes())
 
     # -- Aufbau -----------------------------------------------------------
 
+    def _build_ops_card(self, left: QVBoxLayout):
+        self.card_ops = Card()
+        left.addWidget(self.card_ops)
+        lay = self.card_ops.lay
+        lay.addWidget(label("Rechnung", 16, weight=QFont.DemiBold))
+        lay.addSpacing(12)
+        self.chips: list[QPushButton] = []
+        for act in self.spec.actions:
+            b = pill(act.label, "chip", lambda _=False, a=act: self.set_action_label(a.label), small=True)
+            b.setCheckable(True)
+            self.chips.append(b)
+            lay.addWidget(b)
+            lay.addSpacing(6)
+        lay.addSpacing(4)
+        self.lbl_action = label("", 13, "sec", wrap=True)
+        lay.addWidget(self.lbl_action)
+
     def _build_input_card(self, left: QVBoxLayout):
-        self.card_input = Card(pad=24)
+        self.card_input = Card()
         left.addWidget(self.card_input)
         lay = self.card_input.lay
+        lay.addWidget(label("Eingabe", 16, weight=QFont.DemiBold))
+        lay.addSpacing(12)
         row = QHBoxLayout()
         row.setSpacing(8)
         self.dd_examples = Dropdown([n for n, _ in EXAMPLES[self.KEY]], placeholder="Beispiele")
+        self.dd_examples.setMaximumWidth(210)
         self.dd_examples.picked.connect(self.load_example)
         row.addWidget(self.dd_examples)
         self.dd_history = Dropdown([], placeholder="Verlauf")
+        self.dd_history.setMaximumWidth(150)
         self.dd_history.picked.connect(self.load_history)
         self.dd_history.setEnabled(False)
         row.addWidget(self.dd_history)
         row.addStretch(1)
         lay.addLayout(row)
         lay.addSpacing(16)
-        lay.addWidget(label("Rechnung", 11, "sec"))
-        lay.addSpacing(4)
-        self.dd_action = Dropdown([a.label for a in self.spec.actions], value=self.action().label)
-        self.dd_action.picked.connect(self.set_action_label)
-        lay.addWidget(self.dd_action)
-        lay.addSpacing(6)
-        self.lbl_action = label("", 11, "sec", wrap=True)
-        lay.addWidget(self.lbl_action)
-        lay.addSpacing(14)
         self.form = QVBoxLayout()
         self.form.setSpacing(10)
         lay.addLayout(self.form)
@@ -4108,28 +2683,29 @@ class ToolPage(OrbHost):
         row.setSpacing(10)
         self.btn_compute = pill("Rechnen", "primary", self.compute)
         row.addWidget(self.btn_compute)
-        self.seg_fmt = Segmented(["Exakt", "Dezimal"], 0)
+        self.seg_fmt = Segmented(["Exakt", "Dezimal"], int(self.decimal))
         self.seg_fmt.changed.connect(self.set_format)
         row.addWidget(self.seg_fmt)
         row.addStretch(1)
         lay.addLayout(row)
-        self.lbl_err = label("", 11, "red", wrap=True)
+        self.lbl_err = label("", 13, "red", wrap=True)
         self.lbl_err.hide()
         lay.addSpacing(6)
         lay.addWidget(self.lbl_err)
 
     def _build_output_card(self, right: QVBoxLayout):
         self.card_out = Card()
+        self.card_out.setMinimumHeight(560)
         right.addWidget(self.card_out, 1)
         head = QHBoxLayout()
         head.setSpacing(10)
-        self.seg_out = Segmented(["Rechenweg", "Zeichnung", "Animation"], 0, seg_width=104)
-        self.seg_out.changed.connect(lambda i: self.stack_out.setCurrentIndex(i))
+        self.seg_out = Segmented(["Rechenweg"], 0, pad=26)
+        self.seg_out.changed.connect(lambda i: self.stack_out.setCurrentIndex(self.tabs[i]))
         head.addWidget(self.seg_out)
-        self.lbl_status = label("", 11, "ter")
+        self.lbl_status = label("", 12, "ter")
         head.addWidget(self.lbl_status)
         head.addStretch(1)
-        self.btn_export = pill("Exportieren  ⌄", "secondary", self.open_export_menu, small=True)
+        self.btn_export = pill("Export  ⌄", "secondary", self.open_export_menu, small=True)
         head.addWidget(self.btn_export)
         self.card_out.lay.addLayout(head)
         self.card_out.lay.addSpacing(12)
@@ -4142,11 +2718,10 @@ class ToolPage(OrbHost):
         self.plot = PlotPane()
         self.plot.variant_changed.connect(self.set_variant)
         self.plot.browser_requested.connect(self.open_in_browser)
-        self.stack_out.addWidget(self.view)
-        self.stack_out.addWidget(self.plot)
-        self.anim = AnimationPane()
-        self.anim.figure_source = self._anim_figure
-        self.stack_out.addWidget(self.anim)
+        self.anim = AnimationPane(self)
+        self.wolfram = WolframPanel(self._wolfram_run, wolfram_subtitle(self.KEY))
+        for w in (self.view, self.plot, self.anim, self.wolfram):
+            self.stack_out.addWidget(w)
         self.card_out.lay.addWidget(self.stack_out, 1)
 
     # -- Felder -----------------------------------------------------------
@@ -4160,18 +2735,7 @@ class ToolPage(OrbHost):
     def clear_form(self):
         self.inputs = {}
         self.previews = {}
-        self._drop_layout(self.form)
-
-    def _drop_layout(self, lay):
-        while lay.count():
-            item = lay.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.hide()
-                w.setParent(None)
-                w.deleteLater()
-            elif item.layout() is not None:
-                self._drop_layout(item.layout())
+        clear_layout(self.form)
 
     def build_form(self):
         """Baut die Felder zur gewählten Rechnung auf; kurze Felder stehen nebeneinander."""
@@ -4198,12 +2762,12 @@ class ToolPage(OrbHost):
     def _field_box(self, fld: Field) -> QVBoxLayout:
         box = QVBoxLayout()
         box.setSpacing(4)
-        box.addWidget(label(fld.caption, 11, "sec"))
+        box.addWidget(label(fld.caption, 13, weight=QFont.DemiBold))
         text = self.p.get(fld.key, "")
         if fld.kind in ("lines", "code"):
             ed = CodeEdit()
             ed.setObjectName("cell")
-            ed.setFont(FONTS.f(12, mono=True))
+            ed.setFont(FONTS.f(13, mono=True))
             ed.setPlainText(text)
             ed.setLineWrapMode(QPlainTextEdit.NoWrap if fld.kind == "code" else QPlainTextEdit.WidgetWidth)
             ed.setFixedHeight(int(QFontMetricsF(ed.font()).lineSpacing() * fld.rows) + 18)
@@ -4211,29 +2775,37 @@ class ToolPage(OrbHost):
             ed.textChanged.connect(lambda k=fld.key, e=ed: self.set_param(k, e.toPlainText()))
             ed.submitted.connect(self.compute)
         else:
-            ed = entry(text, width=fld.w or None, placeholder=fld.ph, size=13)
+            ed = entry(text, width=fld.w or None, placeholder=fld.ph)
+            ed.setFont(FONTS.f(14, mono=True))
             ed.textChanged.connect(lambda t, k=fld.key: self.set_param(k, t))
             ed.returnPressed.connect(self.compute)
+        ed.setAccessibleName(fld.caption)
         self.inputs[fld.key] = ed
         box.addWidget(ed)
         if fld.pv:
-            pv = label("", 10, "ter", wrap=True)
+            pv = label("", 12, "ter", wrap=True)
             pv.hide()
             self.previews[fld.key] = pv
             box.addWidget(pv)
             self.update_preview(fld.key)
         if fld.note:
-            box.addWidget(label(fld.note, 10, "ter", wrap=True))
+            box.addWidget(label(fld.note, 12, "ter", wrap=True))
         return box
 
     def _add_choice(self, fld: Field):
         box = QVBoxLayout()
         box.setSpacing(4)
-        box.addWidget(label(fld.caption, 11, "sec"))
+        box.addWidget(label(fld.caption, 13, weight=QFont.DemiBold))
         values = [v for v, _ in fld.options]
         current = self.p.get(fld.key, fld.default)
-        seg = Segmented([t for _, t in fld.options], values.index(current) if current in values else 0)
+        seg = Segmented([t for _, t in fld.options], values.index(current) if current in values else 0,
+                        pad=24)
         seg.changed.connect(lambda i, k=fld.key, vs=values: self.set_param(k, vs[i]))
+        if seg.width() > 380:                 # zu breit für die Spalte: Auswahlmenü statt Leiste
+            seg.deleteLater()
+            names = [t for _, t in fld.options]
+            seg = Dropdown(names, names[values.index(current) if current in values else 0])
+            seg.picked.connect(lambda t, k=fld.key, vs=values, ns=names: self.set_param(k, vs[ns.index(t)]))
         box.addWidget(seg)
         holder = QHBoxLayout()
         holder.addLayout(box)
@@ -4244,7 +2816,7 @@ class ToolPage(OrbHost):
     def _add_preset(self, fld: Field):
         box = QVBoxLayout()
         box.setSpacing(4)
-        box.addWidget(label(fld.caption, 11, "sec"))
+        box.addWidget(label(fld.caption, 13, weight=QFont.DemiBold))
         dd = Dropdown([n for n, _ in fld.options], placeholder="Auswählen …")
         dd.picked.connect(lambda name, f=fld: self.apply_preset(f, name))
         box.addWidget(dd)
@@ -4296,6 +2868,7 @@ class ToolPage(OrbHost):
             self.stale = True
             self.update_status()
         self.wolfram.invalidate()
+        self.anim.refresh()
 
     def update_status(self, text: str | None = None):
         if text is not None:
@@ -4313,16 +2886,17 @@ class ToolPage(OrbHost):
     def sync_widgets(self):
         """Zeigt den Zustand von self.p in den Widgets (nach Beispiel, Verlauf oder Wechsel der Rechnung)."""
         act = self.action()
-        self.dd_action.set_value(act.label)
+        for b, a in zip(self.chips, self.spec.actions):
+            b.setChecked(a.key == act.key)
         self.lbl_action.setText(act.desc)
         self.clear_form()
         self.build_form()
         self.seg_fmt.setVisible(act.decimal)
-        if not act.decimal and self.decimal:
-            self.decimal = False
-            self.seg_fmt.set_value(0)
-        self.wolfram.set_unavailable(wolfram_support(self.KEY, self.p))
+        self.seg_fmt.set_value(int(self.decimal))
         self.set_err("")
+        if self.result is None or self.result_p.get("action") != act.key:
+            update_tabs(self, False, False, False)
+            self.anim.set_scenes(self.anim_scenes())
 
     def set_action_label(self, name: str):
         for act in self.spec.actions:
@@ -4389,7 +2963,7 @@ class ToolPage(OrbHost):
         return dict(self.p)
 
     def compute(self):
-        """Startet die Rechnung im Hintergrund; das Fenster bleibt bedienbar."""
+        """Startet die Rechnung im Hintergrund (samt Zeichnung); das Fenster bleibt bedienbar."""
         if self.running:
             self.rerun = True
             return
@@ -4441,8 +3015,9 @@ class ToolPage(OrbHost):
             self.view.show_error(outcome.error)
             self.plot.show_message("Keine Zeichnung — die Rechnung ist nicht gelungen.")
             self.plot.allow_browser(False)
-            self.anim.set_result(None)
-            self.wolfram.set_unavailable("")
+            self.wolfram_why = ""
+            self.anim.set_scenes(self.anim_scenes())
+            update_tabs(self, False, False, False)
             self.update_status("")
             show_view(self, 0)
         else:
@@ -4451,19 +3026,25 @@ class ToolPage(OrbHost):
             self.stale = False
             self.view.show_vm(outcome.vm)
             self._set_plot(outcome)
-            self.anim.set_result(outcome.result)
-            self.wolfram.set_unavailable(wolfram_support(self.KEY, p, outcome.result))
+            self.anim.set_scenes(self.anim_scenes())
+            self.wolfram_why = wolfram_support(self.KEY, p, outcome.result)
+            update_tabs(self, outcome.figure is not None, self.anim.ready, not self.wolfram_why)
             self.remember()
             self.update_status("")
             self.lbl_status.setText(f"{outcome.seconds:.1f} s" if outcome.seconds >= 0.3 else "")
+            if self.stack_out.currentIndex() not in self.tabs:
+                show_view(self, 0)
+            funken_bei(self.btn_compute)
+            if einstellung("anim_auto", False, bool) and self.anim.ready:
+                self.anim.render()
         self.wolfram.invalidate()
+        self.anim.refresh()
         if self.rerun:
             self.rerun = False
             self.compute()
 
     def wait(self, ms: int = 60000):
         """Wartet, bis keine Rechnung mehr läuft (für Tests)."""
-        import time
         end = time.time() + ms / 1000
         while (self.running or self._jobs) and time.time() < end:
             QApplication.processEvents()
@@ -4478,16 +3059,6 @@ class ToolPage(OrbHost):
             self.plot.show_figure(outcome.figure)
         else:
             self.plot.show_message(outcome.figure_error or NO_FIGURE)
-
-    def _anim_figure(self):
-        """Die Figur des Reiters »Zeichnung« für die Animation; None, wenn es keine gibt."""
-        if self.result is None:
-            return None
-        try:
-            with PLOT_LOCK:
-                return make_figure(self.KEY, self.result_p, self.result, T["dark"], 0)
-        except Exception:
-            return None
 
     def draw_variant(self):
         """Zeichnung neu bauen (Themawechsel, andere Ansicht) — im Hintergrund."""
@@ -4504,6 +3075,41 @@ class ToolPage(OrbHost):
             self._set_plot(outcome)
 
         self.start_worker(job, lambda: run_figure_job(page, p, result, dark, variant), handler)
+
+    # -- Animation --------------------------------------------------------
+
+    def anim_scenes(self) -> dict[str, str]:
+        """Die Filme zur gewählten Rechnung: der Rechenweg immer, dazu die Erklärfilme dieser Rechnung."""
+        scenes = {"Rechenweg": "rechenweg"}
+        try:
+            scenes.update(dict(animationen.szenen(self.KEY, self.p)))
+        except Exception:
+            pass
+        return scenes
+
+    def anim_key(self):
+        return (self.KEY, tuple(sorted(self.p.items())), id(self.result))
+
+    def _anim_figure(self):
+        """Die Figur des Reiters »Zeichnung« für die Animation; None, wenn es keine gibt."""
+        try:
+            with PLOT_LOCK:
+                return make_figure(self.KEY, self.result_p, self.result, T["dark"], 0)
+        except Exception:
+            return None
+
+    def build_job(self, scene: str, quality: str):
+        """Auftrag für den Film `scene` oder ein Satz, warum es nichts zu zeigen gibt."""
+        theme = dk_anim.Theme.dark() if T["dark"] else dk_anim.Theme()
+        if scene == "rechenweg":
+            if self.result is None:
+                return "Erst rechnen, dann gibt es einen Rechenweg zum Animieren."
+            return dk_anim.job_from_result(self.result, quality=quality, theme=theme,
+                                           figure=self._anim_figure())
+        try:
+            return animationen.auftrag(self.KEY, self.p, scene, quality, theme)
+        except (ValueError, InputError) as exc:
+            return str(exc)
 
     # -- Prüfung mit Wolfram|Alpha ----------------------------------------
 
@@ -4524,7 +3130,7 @@ class ToolPage(OrbHost):
 
     def open_export_menu(self):
         menu = QMenu(self)
-        menu.setFont(FONTS.f(11))
+        menu.setFont(FONTS.f(13))
         menu.addAction("Rechenweg als LaTeX kopieren", self.copy_latex)
         menu.addAction("Rechenweg als Text kopieren", self.copy_text)
         menu.addSeparator()
@@ -4587,8 +3193,6 @@ class ToolPage(OrbHost):
     # -- Thema ------------------------------------------------------------
 
     def restyle(self):
-        self.card_input.restyle()
-        self.card_out.restyle()
         self.view.restyle()
         self.plot.restyle()
         self.anim.restyle()
@@ -4609,7 +3213,7 @@ class ToolPage(OrbHost):
 
 
 # ==========================================================================
-# Hilfe
+# Hilfe und Einstellungen
 # ==========================================================================
 
 class HelpDialog(QDialog):
@@ -4625,44 +3229,60 @@ class HelpDialog(QDialog):
         ("Zahlen und Zahlsysteme", "2.10(365)   0.00(10)   FF",
          "Perioden stehen in Klammern. Binärzahlen mit Komma sind erlaubt, Ziffern bis Basis 36 (A bis Z). "
          "Mengen schreibt man {a, b, c}."),
+        ("Relationen und Graphen", "[1, 2], [2, 3]   A-B, B-C   A>B",
+         "Eine Relation ist eine Menge von Paaren [x, y] oder eine Regel wie x < y. Kanten ungerichteter "
+         "Graphen schreibt man A-B, gerichtete A>B; Kanten stehen mit Komma getrennt."),
         ("Code für Schrittzählung", "def f(n): …",
          "Erlaubt ist eine Teilmenge von Python (def, for, while, if, Rechnen, Listen). Eingaben als "
          "Name=Wert, z. B. Liste=[3, 1, 2], Element=2. Strg/Cmd + Enter rechnet auch aus dem Codefeld."),
         ("Exakt oder Dezimal", "1/3 ↔ 0.3333",
          "Gerechnet wird immer exakt. Wo es etwas ändert, zeigt die Seite den Schalter »Dezimal«; "
          "er rundet nur die Anzeige."),
+        ("Animation", "Rechenweg, Erklärfilme",
+         "Der Reiter »Animation« erscheint, wenn manimgx installiert ist. Er zeigt immer den Rechenweg "
+         "als Film und, wo es einen gibt, einen Erklärfilm zur Rechnung."),
     ]
 
     def __init__(self, parent):
         super().__init__(parent)
         self.setWindowTitle("Hilfe")
         self.setModal(True)
-        self.setFixedWidth(560)
+        self.setFixedWidth(620)
         self.setStyleSheet(parent.styleSheet())
-        lay = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setMinimumHeight(520)
+        outer.addWidget(scroll)
+        body = QWidget()
+        scroll.setWidget(body)
+        lay = QVBoxLayout(body)
         lay.setContentsMargins(28, 24, 28, 22)
         lay.setSpacing(12)
-        lay.addWidget(label("So gibst du etwas ein", 15, weight=QFont.DemiBold))
+        lay.addWidget(label("So gibst du etwas ein", 24, weight=QFont.Bold, display=True))
         for title, example, text in self.SECTIONS:
             box = QFrame()
             box.setObjectName("helpbox")
-            box.setStyleSheet(f"#helpbox {{ background: {T['fill2']}; border-radius: {ds.R_CARD}px; }}")
+            box.setStyleSheet(f"#helpbox {{ background: {T['fill2']}; border-radius: {ds.RADIUS['md']}px; }}")
             bl = QVBoxLayout(box)
             bl.setContentsMargins(16, 13, 16, 13)
             bl.setSpacing(4)
             row = QHBoxLayout()
-            row.addWidget(label(title, 12, weight=QFont.DemiBold))
+            row.addWidget(label(title, 14, weight=QFont.DemiBold))
             row.addStretch(1)
-            row.addWidget(label(example, 11, "blue", mono=True))
             bl.addLayout(row)
-            bl.addWidget(label(text, 11, "sec", wrap=True))
+            bl.addWidget(label(example, 13, "blue", mono=True, wrap=True))
+            bl.addWidget(label(text, 13, "sec", wrap=True))
             lay.addWidget(box)
         lay.addSpacing(4)
-        lay.addWidget(label("Prüfen mit Wolfram|Alpha", 12, weight=QFont.DemiBold))
-        lay.addWidget(label("Wo es sich robust vergleichen lässt (Zahlsysteme, Wahrheitstabellen, grösstes n), prüft die Seite gegen Wolfram|Alpha. Das ist "
-                            "freiwillig und braucht eine kostenlose AppID. Ohne Netz bleibt "
+        lay.addWidget(label("Prüfen mit Wolfram|Alpha", 14, weight=QFont.DemiBold))
+        lay.addWidget(label("Wo es sich robust vergleichen lässt, prüft die Seite gegen Wolfram|Alpha (Reiter "
+                            "»Wolfram«). Das ist freiwillig und braucht eine kostenlose AppID. Ohne Netz bleibt "
                             "die Rechnung selbst unberührt, nur die Gegenprobe meldet, was fehlt.",
-                            11, "sec", wrap=True))
+                            13, "sec", wrap=True))
         lay.addSpacing(8)
         row = QHBoxLayout()
         row.addStretch(1)
@@ -4670,168 +3290,491 @@ class HelpDialog(QDialog):
         lay.addLayout(row)
 
 
+class EinstellungenDialog(QDialog):
+    """
+    Einstellungen in Abschnitten: Wolfram|Alpha (AppID, Verbindungstest), Darstellung, Rechnen,
+    Animation, Effekte. Alles ausser der AppID liegt in QSettings; die AppID in einer Datei im Benutzerordner.
+    """
+
+    def __init__(self, parent, fokus: str = ""):
+        super().__init__(parent)
+        self.win = parent
+        self.setWindowTitle("Einstellungen")
+        self.setModal(True)
+        self.resize(680, 780)
+        self.setObjectName("einstellungen")
+        # Eigener Hintergrund: sonst zeigt der Dialog das Systemgrau statt der Seitenfarbe.
+        self.setStyleSheet(parent.styleSheet() + f"""
+            #einstellungen, #einstellungen QScrollArea > QWidget > QWidget {{ background: {T['bg']}; }}
+            #einstellungen QLineEdit {{ selection-background-color: {T['blue_soft']};
+                                         selection-color: {T['text']}; }}""")
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        outer.addWidget(scroll)
+        body = QWidget()
+        scroll.setWidget(body)
+        lay = QVBoxLayout(body)
+        lay.setContentsMargins(28, 24, 28, 20)
+        lay.setSpacing(10)
+        lay.addWidget(label("Einstellungen", 28, weight=QFont.Bold, display=True))
+
+        def abschnitt(titel: str, text: str = ""):
+            lay.addSpacing(14)
+            lay.addWidget(label(titel, 16, weight=QFont.DemiBold))
+            if text:
+                lay.addWidget(label(text, 12, "ter", wrap=True))
+
+        def schalter(text: str, an: bool) -> QCheckBox:
+            cb = QCheckBox(text)
+            cb.setFont(FONTS.f(14))
+            cb.setChecked(an)
+            lay.addWidget(cb)
+            return cb
+
+        # -- Wolfram|Alpha
+        abschnitt("Wolfram|Alpha",
+                  "Mit einer kostenlosen AppID (developer.wolframalpha.com) prüft dmatkit Rechnungen "
+                  "gegen Wolfram. Sie bleibt in deinem Benutzerordner und wird nur für Prüfanfragen verwendet.")
+        self.field = QLineEdit(load_appid())
+        self.field.setObjectName("cell")
+        self.field.setFont(FONTS.f(13, mono=True))
+        self.field.setFixedHeight(38)
+        self.field.setEchoMode(QLineEdit.Password)
+        self.field.setPlaceholderText("z. B. ABCDEF-GHIJKLMNOP")
+        lay.addWidget(self.field)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.btn_show = pill("Zeigen", "secondary", self._zeigen, small=True)
+        row.addWidget(self.btn_show)
+        row.addWidget(pill("Verbindung testen", "secondary", self._testen, small=True))
+        row.addWidget(pill("Entfernen", "plain", self._entfernen, small=True))
+        row.addWidget(pill("AppID holen", "plain", lambda: webbrowser.open(
+            "https://developer.wolframalpha.com/access"), small=True))
+        row.addStretch(1)
+        lay.addLayout(row)
+        self.lbl_test = label("", 12, "sec", wrap=True)
+        lay.addWidget(self.lbl_test)
+        if os.environ.get("WOLFRAM_APPID", "").strip():
+            lay.addWidget(label("Die Umgebungsvariable WOLFRAM_APPID ist gesetzt und hat Vorrang.",
+                                12, "ter", wrap=True))
+
+        # -- Darstellung
+        abschnitt("Darstellung")
+        row = QHBoxLayout()
+        row.addWidget(label("Farbschema", 14))
+        row.addStretch(1)
+        self.seg_theme = Segmented(["Hell", "Dunkel"], int(T["dark"]), seg_width=104)
+        row.addWidget(self.seg_theme)
+        lay.addLayout(row)
+
+        # -- Rechnen
+        abschnitt("Rechnen")
+        row = QHBoxLayout()
+        row.addWidget(label("Zahlenformat", 14))
+        row.addStretch(1)
+        self.seg_fmt = Segmented(["Exakt", "Dezimal"], int(einstellung("dezimal", False, bool)), seg_width=104)
+        row.addWidget(self.seg_fmt)
+        lay.addLayout(row)
+        lay.addWidget(label("Gilt für die Rechenseiten (wo es etwas ändert) und die Aufgaben.",
+                            12, "ter", wrap=True))
+
+        # -- Animation
+        abschnitt("Animation")
+        ok, why = manim_state()
+        lay.addWidget(label("Animation bereit." if ok else f"{why}", 12, "green" if ok else "amber", wrap=True))
+        row = QHBoxLayout()
+        row.addWidget(label("Standardqualität", 14))
+        row.addStretch(1)
+        self.drop_q = Dropdown(list(ANIM_QUALITY), value=einstellung("anim_qualitaet", "Normal"))
+        self.drop_q.setFixedWidth(150)
+        row.addWidget(self.drop_q)
+        lay.addLayout(row)
+        self.cb_auto_anim = schalter("Animation nach »Rechnen« gleich rendern",
+                                     einstellung("anim_auto", False, bool))
+        lay.addWidget(label("Das Rendern läuft im Hintergrund und kostet einige Sekunden "
+                            "Rechenzeit je Rechnung.", 12, "ter", wrap=True))
+
+        # -- Effekte
+        abschnitt("Effekte")
+        self.cb_an = schalter("Partikel-Effekte (Funken, Staub)", PARTIKEL is None or PARTIKEL.an)
+        self.cb_ruhig = schalter("Bewegung reduzieren", PARTIKEL is not None and PARTIKEL.ruhig)
+        lay.addWidget(label("Startwert für »Bewegung reduzieren« ist die Systemeinstellung "
+                            "(macOS: Bedienungshilfen → Anzeige).", 12, "ter", wrap=True))
+
+        lay.addStretch(1)
+        lay.addSpacing(10)
+        row = QHBoxLayout()
+        row.addWidget(pill("Zurücksetzen", "plain", self._zuruecksetzen, small=True))
+        row.addStretch(1)
+        row.addWidget(pill("Abbrechen", "secondary", self.reject, small=True))
+        row.addWidget(pill("Speichern", "primary", self.accept, small=True))
+        lay.addLayout(row)
+        self.accepted.connect(self._save)
+        if fokus == "wolfram":
+            self.field.setFocus()
+
+    # -- Wolfram
+
+    def _zeigen(self):
+        offen = self.field.echoMode() == QLineEdit.Password
+        self.field.setEchoMode(QLineEdit.Normal if offen else QLineEdit.Password)
+        self.btn_show.setText("Verbergen" if offen else "Zeigen")
+
+    def _testen(self):
+        key = self.field.text().strip()
+        if not key:
+            self.lbl_test.setText("Bitte zuerst eine AppID eintragen.")
+            return
+        self.lbl_test.setText("Frage Wolfram|Alpha …")
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        QApplication.processEvents()
+        try:
+            steps = network_selftest(key, timeout=15)
+            self.lbl_test.setText("\n".join(f"{'✓' if ok else '✕'} {name}: {note}" for name, ok, note in steps))
+        except Exception as exc:
+            self.lbl_test.setText(f"✕ {exc}")
+        finally:
+            QApplication.restoreOverrideCursor()
+
+    def _entfernen(self):
+        self.field.clear()
+        self.lbl_test.setText("Die AppID wird beim Speichern entfernt.")
+
+    # -- Speichern
+
+    def _zuruecksetzen(self):
+        einst = QSettings(*SETTINGS)
+        for k in ("dezimal", "anim_qualitaet", "anim_auto", "partikel", "ruhig", "dunkel"):
+            einst.remove(k)
+        self.seg_fmt.set_value(0)
+        self.drop_q.set_value("Normal")
+        self.cb_auto_anim.setChecked(False)
+        self.cb_an.setChecked(True)
+        self.seg_theme.set_value(0)
+        self.lbl_test.setText("Eingaben auf Standard gesetzt — »Speichern« übernimmt sie.")
+
+    def _save(self):
+        einst = QSettings(*SETTINGS)
+        key = self.field.text().strip()
+        if key != load_appid() and not os.environ.get("WOLFRAM_APPID", "").strip():
+            if key:
+                save_appid(key)
+            else:
+                APPID_FILE.unlink(missing_ok=True)
+        einst.setValue("dezimal", bool(self.seg_fmt.value))
+        einst.setValue("anim_qualitaet", self.drop_q.value)
+        einst.setValue("anim_auto", self.cb_auto_anim.isChecked())
+        einst.setValue("partikel", self.cb_an.isChecked())
+        einst.setValue("ruhig", self.cb_ruhig.isChecked())
+        if PARTIKEL is not None:
+            PARTIKEL.an, PARTIKEL.ruhig = self.cb_an.isChecked(), self.cb_ruhig.isChecked()
+        self.win.apply_settings()
+        if bool(self.seg_theme.value) != bool(T["dark"]):
+            self.win.set_theme(self.seg_theme.value)
+
+
 # ==========================================================================
 # Hauptfenster
 # ==========================================================================
+
+#: Navigation nach Themen: (Gruppe, [(Eintrag, Ziel)]); Ziel = Seitenschlüssel[:Rechnung]
+NAV = [
+    ("", [("Start", "start")]),
+    ("Zahlen & Daten · SW 1", [("Datentypen", "datentypen")]),
+    ("Logik · SW 2–4", [("Aussagenlogik", "logik"), ("Prädikatenlogik", "praedikate"),
+                        ("Beweiskalkül", "kalkuel")]),
+    ("Algorithmen · SW 5–7", [("Algorithmen", "algorithmen"), ("Rekursion", "rekursion"),
+                              ("Induktion", "induktion")]),
+    ("Zählen · SW 8–9", [("Zählen", "zaehlen"), ("Zählen II", "zaehlkomplex")]),
+    ("Strukturen · SW 10–12", [("Relationen", "relationen"), ("Graphen", "graphen"),
+                                         ("Spezielle Graphen", "spezialgraphen")]),
+    ("Üben", [("Aufgaben", "aufgaben")]),
+]
+NAV_FLAT = [e for _, entries in NAV for e in entries]
+
 
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("dmatkit — Diskrete Mathematik mit Rechenweg")
-        self.resize(1320, 900)
-        self.setMinimumSize(1040, 600)
+        self.resize(1360, 900)
+        self.setMinimumSize(1180, 680)             # Leiste 256 + zwei Spalten
         self._build()
         self.toasts = ToastArea(self.centralWidget())
+        global PARTIKEL
+        from partikel import PartikelOverlay
+        PARTIKEL = PartikelOverlay(self.centralWidget())
+        self.apply_settings()
+        if einstellung("dunkel", False, bool):
+            T.clear()
+            T.update(DARK)
+            self.seg_theme.set_value(1)
         self.apply_theme()
-        # Neun Reiter müssen in die Kopfzeile passen: Fenster nie schmaler als die Leiste.
-        self.setMinimumWidth(max(1040, self._nav_width()))
+        self.navigate("Start")
 
-    def _nav_width(self) -> int:
-        """Breite, die die Kopfzeile braucht: Ränder, Marke, neun Reiter, Thema, Hilfe."""
-        return self.nav.layout().minimumSize().width()
+    def apply_settings(self):
+        """Die gespeicherten Einstellungen auf das laufende Fenster anwenden."""
+        if PARTIKEL is not None:
+            PARTIKEL.an = einstellung("partikel", True, bool)
+            PARTIKEL.ruhig = einstellung("ruhig", PARTIKEL.ruhig, bool)
+        for page in getattr(self, "pages", []):
+            page.decimal = einstellung("dezimal", False, bool)
+            page.seg_fmt.set_value(int(page.decimal))
+        if hasattr(self, "page_aufgaben"):
+            self.page_aufgaben.set_decimal(einstellung("dezimal", False, bool))
 
     # -- Aufbau -----------------------------------------------------------
 
     def _build(self):
         central = QWidget()
         self.setCentralWidget(central)
-        outer = QVBoxLayout(central)
+        outer = QHBoxLayout(central)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        self.nav = QWidget()
-        self.nav.setObjectName("nav")
-        self.nav.setFixedHeight(56)
-        nav_lay = QHBoxLayout(self.nav)
-        nav_lay.setContentsMargins(32, 0, 32, 0)
-        self.brand = label("dmatkit", 13, weight=QFont.DemiBold)
-        nav_lay.addWidget(self.brand)
-        nav_lay.addSpacing(18)
-        self.seg_page = Segmented([re.sub(r" \(SW\d+\)$", "", PAGES[k].tab) for k in PAGE_KEYS], 0, pad=14)   # neun Reiter müssen in die Kopfzeile passen
-        self.seg_page.changed.connect(self.set_page)
-        nav_lay.addWidget(self.seg_page)
-        nav_lay.addStretch(1)
-        self.seg_theme = Segmented(["Hell", "Dunkel"], 0)
+        # Seitenleiste: nach Themen gruppiert (NAV)
+        self.sidebar = QWidget()
+        self.sidebar.setObjectName("sidebar")
+        self.sidebar.setFixedWidth(256)
+        side = QVBoxLayout(self.sidebar)
+        side.setContentsMargins(16, 20, 16, 16)
+        side.setSpacing(0)
+        brand = QHBoxLayout()
+        self.brand = label("dmatkit", 24, weight=QFont.Bold, display=True)
+        brand.addWidget(self.brand)
+        brand.addStretch(1)
+        brand.addWidget(pill("Hilfe", "plain", self.show_help, small=True))
+        side.addLayout(brand)
+        side.addSpacing(12)
+        navscroll = QScrollArea()
+        navscroll.setWidgetResizable(True)
+        navscroll.setFrameShape(QFrame.NoFrame)
+        navscroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        host = QWidget()
+        host.setObjectName("sidehost")
+        navscroll.setWidget(host)
+        nl = QVBoxLayout(host)
+        nl.setContentsMargins(0, 0, 4, 0)
+        nl.setSpacing(2)
+        self.nav_buttons: dict[str, QPushButton] = {}
+        for group, entries in NAV:
+            if group:
+                nl.addSpacing(14)
+                nl.addWidget(label(group, 12, "ter", weight=QFont.DemiBold))
+                nl.addSpacing(4)
+            for name, _target in entries:
+                b = pill(name, "navitem", lambda _=False, n=name: self.navigate(n), small=True)
+                b.setCheckable(True)
+                b.setFont(FONTS.f(14))
+                self.nav_buttons[name] = b
+                nl.addWidget(b)
+        nl.addStretch(1)
+        side.addWidget(navscroll, 1)
+        side.addSpacing(12)
+        self.seg_theme = Segmented(["Hell", "Dunkel"], 0, seg_width=104)
         self.seg_theme.changed.connect(self.set_theme)
-        nav_lay.addWidget(self.seg_theme)
-        nav_lay.addSpacing(6)
-        self.help_btn = pill("Hilfe", "plain", self.show_help, small=True)
-        nav_lay.addWidget(self.help_btn)
-        outer.addWidget(self.nav)
+        side.addWidget(self.seg_theme)
+        side.addSpacing(8)
+        side.addWidget(pill("Einstellungen", "secondary", self.show_settings, small=True))
+        outer.addWidget(self.sidebar)
 
         self.hairline = QFrame()
-        self.hairline.setFixedHeight(1)
+        self.hairline.setFixedWidth(1)
         outer.addWidget(self.hairline)
 
+        # Die Seiten im Stapel (je in einer Rolleiste); die Leiste links schaltet um.
+        from seiten.aufgaben import AufgabenSeite
+        from seiten.start import StartSeite
         self.stack = QStackedWidget()
         outer.addWidget(self.stack, 1)
+        self.page_start = StartSeite()
+        self.page_start.gehe.connect(self.navigate)
         self.pages = [ToolPage(self, k) for k in PAGE_KEYS]
-        for page in self.pages:
-            self.stack.addWidget(page)
+        self.page_aufgaben = AufgabenSeite(self)
+        self.stack_pages = [self.page_start, *self.pages, self.page_aufgaben]
+        for page in self.stack_pages:
+            holder = QScrollArea()
+            holder.setObjectName("page")
+            holder.setWidgetResizable(True)
+            holder.setFrameShape(QFrame.NoFrame)
+            holder.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+            holder.setWidget(page)
+            if page is not self.page_start:
+                Atmosphere(page)
+            self.stack.addWidget(holder)
 
     # -- Aussehen ---------------------------------------------------------
 
     def apply_theme(self):
+        ring = ds.RING_FOCUS
         sheet = f"""
         QWidget {{ color: {T['text']}; }}
         QMainWindow, #page, QStackedWidget {{ background: {T['bg']}; }}
-        #cardbg {{ background: {T['card']}; }}
         QScrollArea {{ background: transparent; }}
-        #nav {{ background: {T['nav']}; }}
-        #card {{ background: {T['card']}; border-radius: {ds.R_CARD}px;
-                 border: 1px solid {T['hair']}; }}
+        #reshost {{ background: transparent; }}
+        #sidebar, #sidehost {{ background: {T['nav']}; }}
+        #card {{ background: {T['card']}; border-radius: {ds.RADIUS['md']}px;
+                 border: 1px solid {T['line']}; }}
+        #tile {{ background: {T['card']}; border-radius: {ds.RADIUS['md']}px;
+                 border: 1px solid {T['line']}; }}
+        #tile:hover {{ border: 1px solid {T['text']}; }}
+        #tile:focus {{ border: 2px solid {ring}; }}
+        #codewell {{ background: {ds.SURFACE_DARK if not T['dark'] else ds.SURFACE_DEEP};
+                     color: {ds.ON_DARK}; border-radius: {ds.RADIUS['sm']}px; padding: 8px 12px;
+                     border: 1px solid {T['line'] if T['dark'] else ds.SURFACE_DARK}; }}
+        QPushButton {{ outline: none; }}
         QPushButton#primary {{ background: {T['blue']}; color: {T['on_blue']};
-            border: none; padding: 0 22px; }}
+            border: 2px solid transparent; padding: 0 24px; }}
         QPushButton#primary:hover {{ background: {T['blue_hi']}; }}
-        QPushButton#primary:pressed {{ background: {T['blue_hi']}; padding-top: 1px; }}
-        QPushButton#primary:disabled {{ background: {T['fill']};
-            color: {T['ter']}; }}
-        QPushButton#secondary {{ background: transparent; color: {T['text']};
-            border: 1px solid {T['line']}; padding: 0 18px; }}
-        QPushButton#secondary:hover {{ background: {T['fill']}; }}
-        QPushButton#secondary:pressed {{ background: {T['hair']}; }}
+        QPushButton#primary:pressed {{ background: {T['blue_hi']}; }}
+        QPushButton#primary:focus {{ border: 2px solid {ring}; }}
+        QPushButton#primary:disabled {{ background: {T['fill']}; color: {T['ter']}; }}
+        QPushButton#secondary, QPushButton#chip {{ background: transparent; color: {T['text']};
+            border: 1px solid {T['line2']}; padding: 0 18px; }}
+        QPushButton#chip {{ text-align: left; }}
+        QPushButton#secondary:hover, QPushButton#chip:hover {{ background: {T['fill']}; }}
+        QPushButton#secondary:pressed {{ background: {T['line']}; }}
+        QPushButton#secondary:focus, QPushButton#chip:focus {{ border: 2px solid {ring}; }}
         QPushButton#secondary:disabled {{ color: {T['ter']}; border-color: {T['hair']}; }}
-        QPushButton#plain {{ background: transparent; color: {T['text']};
-            border: none; padding: 0 12px; }}
-        QPushButton#plain:hover {{ background: {T['fill']}; }}
+        QPushButton#chip:checked {{ background: {T['blue']}; color: {T['on_blue']};
+            border: 1px solid {T['blue']}; }}
+        QPushButton#navitem {{ background: transparent; color: {T['sec']}; border: 2px solid transparent;
+            border-radius: 18px; padding: 0 14px; text-align: left; }}
+        QPushButton#navitem:hover {{ background: {T['fill']}; color: {T['text']}; }}
+        QPushButton#navitem:focus {{ border: 2px solid {ring}; }}
+        QPushButton#navitem:checked {{ background: {T['card']}; color: {T['blue']};
+            border: 1px solid {T['line']}; font-weight: 600; }}
+        QPushButton#hero {{ background: {ds.INK}; color: {ds.ON_DARK}; border: 2px solid transparent;
+            padding: 0 24px; }}
+        QPushButton#hero:hover {{ background: {ds.SURFACE_DEEP}; }}
+        QPushButton#hero:focus, QPushButton#heroghost:focus {{ border: 2px solid {ds.ON_DARK}; }}
+        QPushButton#heroghost {{ background: transparent; color: {ds.ON_DARK};
+            border: 1px solid {ds.ON_DARK}; padding: 0 22px; }}
+        QPushButton#heroghost:hover {{ background: rgba(255,255,255,0.12); }}
+        QPushButton#plain {{ background: transparent; color: {T['blue']};
+            border: none; padding: 0 10px; }}
+        QPushButton#plain:hover {{ text-decoration: underline; }}
+        QPushButton#plain:focus {{ text-decoration: underline; }}
         QPushButton#plain:disabled {{ color: {T['ter']}; }}
-        QPushButton#dropdown {{ background: {T['card']}; color: {T['text']};
-            border: 1px solid {T['line']}; border-radius: {ds.R_INPUT}px; padding: 0 10px; text-align: left; }}
-        QPushButton#dropdown:hover {{ background: {T['fill']}; }}
+        QPushButton#dropdown {{ background: {T['fill']}; color: {T['text']};
+            border: 2px solid transparent; border-radius: 18px; padding: 0 14px; text-align: left; }}
+        QPushButton#dropdown:hover {{ background: {T['line']}; }}
+        QPushButton#dropdown:focus {{ border: 2px solid {ring}; }}
         QPushButton#dropdown:disabled {{ color: {T['ter']}; }}
         QLineEdit#cell, QPlainTextEdit#cell {{ background: {T['entry']}; color: {T['text']};
-            border: 1px solid {T['line']}; border-radius: {ds.R_INPUT}px; padding: 0 10px;
-            selection-background-color: {T['hi_soft']}; selection-color: {T['text']}; }}
-        QLineEdit#cell:focus, QPlainTextEdit#cell:focus {{ border: 2px solid {T['blue']}; }}
+            border: 1px solid {T['line2']}; border-radius: 8px; padding: 0 8px;
+            selection-background-color: {T['blue']}; selection-color: {T['on_blue']}; }}
+        QPlainTextEdit#cell {{ padding: 6px 8px; }}
+        QLineEdit#cell:focus, QPlainTextEdit#cell:focus {{ border: 2px solid {T['text']}; }}
+        QCheckBox {{ spacing: 10px; color: {T['text']}; background: transparent; }}
+        QCheckBox::indicator {{ width: 18px; height: 18px; border-radius: 9px;
+            border: 1px solid {T['line2']}; background: {T['entry']}; }}
+        QCheckBox::indicator:checked {{ background: {T['blue']}; border: 1px solid {T['blue']}; }}
+        QCheckBox:focus {{ color: {T['blue']}; }}
+        QListWidget {{ background: transparent; border: none; outline: none; }}
+        QListWidget::item {{ padding: 8px 12px; border-radius: 18px; color: {T['text']}; }}
+        QListWidget::item:hover {{ background: {T['fill']}; }}
+        QListWidget::item:selected {{ background: {T['blue']}; color: {T['on_blue']}; }}
         QMenu {{ background: {T['card']}; color: {T['text']};
-            border: 1px solid {T['hair']}; border-radius: {ds.R_INPUT}px; padding: 5px; }}
-        QMenu::item {{ padding: 6px 22px; border-radius: 6px; }}
-        QMenu::item:selected {{ background: {T['fill']}; color: {T['text']}; }}
+            border: 1px solid {T['line']}; border-radius: {ds.RADIUS['md']}px; padding: 5px; }}
+        QMenu::item {{ padding: 6px 22px; border-radius: 8px; }}
+        QMenu::item:selected {{ background: {T['blue']}; color: {T['on_blue']}; }}
         QMenu::separator {{ height: 1px; background: {T['hair']}; margin: 4px 8px; }}
         QToolTip {{ background: {T['card']}; color: {T['text']};
-            border: 1px solid {T['hair']}; padding: 4px 8px; }}
+            border: 1px solid {T['line']}; padding: 4px 8px; }}
         QScrollBar:vertical {{ background: transparent; width: 12px; margin: 2px; }}
-        QScrollBar::handle:vertical {{ background: {T['scroll']};
+        QScrollBar::handle:vertical {{ background: {T['line2']};
             border-radius: 4px; min-height: 40px; }}
         QScrollBar::handle:vertical:hover {{ background: {T['ter']}; }}
         QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
         QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
         QScrollBar:horizontal {{ background: transparent; height: 12px; margin: 2px; }}
-        QScrollBar::handle:horizontal {{ background: {T['scroll']};
+        QScrollBar::handle:horizontal {{ background: {T['line2']};
             border-radius: 4px; min-width: 40px; }}
         QDialog {{ background: {T['card']}; }}
-        QProgressBar#progress {{ background: {T['fill']}; border: none;
-            border-radius: 3px; }}
-        QProgressBar#progress::chunk {{ background: {T['blue']};
-            border-radius: 3px; }}
+        QProgressBar#progress {{ background: {T['fill']}; border: none; border-radius: 3px; }}
+        QProgressBar#progress::chunk {{ background: {T['blue']}; border-radius: 3px; }}
         """
         self.setStyleSheet(sheet)
-        self.hairline.setStyleSheet(f"background: {T['hair']};")
-        for page in getattr(self, "pages", []):
+        self.hairline.setStyleSheet(f"background: {T['line']};")
+        if PARTIKEL is not None:
+            PARTIKEL.raise_()
+        for atmos in self.findChildren(Atmosphere):
+            atmos.restyle()
+        for page in getattr(self, "stack_pages", []):
             page.restyle()
         restyle_labels(self)
 
+    # -- Zustandswechsel --------------------------------------------------
+
     def set_theme(self, index: int):
+        QSettings(*SETTINGS).setValue("dunkel", bool(index))
+        self.seg_theme.set_value(index)
         T.clear()
         T.update(DARK if index else LIGHT)
         self.apply_theme()
         for widget in self.findChildren(QWidget):
             widget.update()
 
-    def set_page(self, index: int):
-        changed = index != self.stack.currentIndex()
+    def set_stack(self, index: int):
+        """Seite im Stapel zeigen; die Leiste markiert den passenden Eintrag."""
+        changed = self.stack.currentIndex() != index
         self.stack.setCurrentIndex(index)
-        self.seg_page.set_value(index)
-        if changed and (QApplication.platformName() != "offscreen" or os.environ.get("DMATKIT_FADE")):
-            self._fade_in(self.pages[index])
+        key = ("start", *PAGE_KEYS, "aufgaben")[index]
+        for n, b in self.nav_buttons.items():
+            b.setChecked(dict(NAV_FLAT)[n].split(":")[0] == key)
+        if changed and self.isVisible():
+            fade_in(self.stack.currentWidget())
+            QTimer.singleShot(30, self._staub)
 
-    def _fade_in(self, page: QWidget):
-        """Seitenwechsel: kurzes, sanftes Einblenden (nur sichtbar, solange es läuft)."""
-        effect = QGraphicsOpacityEffect(page)
-        page.setGraphicsEffect(effect)
-        anim = QPropertyAnimation(effect, b"opacity", page)
-        anim.setDuration(ds.T_PAGE)
-        anim.setStartValue(0.0)
-        anim.setEndValue(1.0)
-        anim.finished.connect(lambda: page.setGraphicsEffect(None))
-        anim.start(QPropertyAnimation.DeleteWhenStopped)
+    def set_page(self, index: int):
+        """Rechenseite Nummer `index` (0 = Datentypen) zeigen."""
+        self.set_stack(index + 1)
+
+    def navigate(self, name: str):
+        """Einen Eintrag der Leiste öffnen (Seite und, falls angegeben, die Rechnung darauf)."""
+        target = dict(NAV_FLAT)[name]
+        key, _, arg = target.partition(":")
+        order = ("start", *PAGE_KEYS, "aufgaben")
+        self.set_stack(order.index(key))
+        if arg and key in PAGE_KEYS:
+            page = self.pages[PAGE_KEYS.index(key)]
+            page.p["action"] = arg
+            page.sync_widgets()
+
+    def _staub(self):
+        """Staub sammelt sich beim Seitenwechsel zur Form: Σ auf dem Hero-Band, sonst ein Pfeil."""
+        if PARTIKEL is None:
+            return
+        if self.stack.currentIndex() == 0:
+            PARTIKEL.staub("sigma", self.page_start.form_mitte(), groesse=1.6, hell=True, n=150)
+        else:
+            top = self.stack.mapTo(self, self.stack.rect().topRight())
+            PARTIKEL.staub("pfeil", QPointF(top.x() - 130, top.y() + 64), groesse=0.9, n=90)
 
     @property
     def page(self) -> ToolPage:
-        return self.pages[self.stack.currentIndex()]
+        return self.pages[self.stack.currentIndex() - 1]
 
     def show_help(self):
         HelpDialog(self).exec()
+
+    def show_settings(self, fokus: str = ""):
+        EinstellungenDialog(self, fokus).exec()
 
     # -- Tastatur ---------------------------------------------------------
 
     def keyPressEvent(self, event):
         mods = event.modifiers()
         if mods & (Qt.ControlModifier | Qt.MetaModifier):
-            if Qt.Key_1 <= event.key() <= Qt.Key_8:
+            if Qt.Key_1 <= event.key() <= Qt.Key_9:
                 self.set_page(event.key() - Qt.Key_1)
                 return
-            if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            if event.key() in (Qt.Key_Return, Qt.Key_Enter) and 1 <= self.stack.currentIndex() <= len(self.pages):
                 self.page.compute()
                 return
         super().keyPressEvent(event)
@@ -4862,6 +3805,7 @@ def create_app(argv: Sequence[str] | None = None):
     global FONTS
     app = QApplication.instance() or QApplication(list(argv if argv is not None else sys.argv))
     app.setApplicationName("dmatkit")
+    ds.register_qt_fonts()                      # gleich nach QApplication, vor jeder Schriftwahl
     FONTS = Fonts()
     setup_math_sizes()
     window = MainWindow()

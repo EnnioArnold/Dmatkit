@@ -2,7 +2,9 @@
 """
 Manim-Animationen (freiwillig): der Rechenweg jedes Ergebnisses, Schritt für Schritt.
 
-Look wie die App (design.py): Canvas, Tinte, weiche Pastell-Orbs.
+Look wie die App (design.py, Replicate): Creme-Canvas, Tinte, Orange als einziger
+Akzent (Fortschritt, Ergebnisband, Hervorhebung), Geist, Titel in Bricolage
+Grotesque, weiche warme Glows. Dunkel: surface-deep mit Hero-Glow.
 
 Engine: manimgx wird bevorzugt (schnell, bringt die Videoausgabe selbst mit,
 kein ffmpeg und kein Cairo/Pango nötig). Ist es nicht installiert, fällt
@@ -54,11 +56,12 @@ MAX_TABLE_ROWS = 10
 
 @dataclass
 class Theme:
-    """Farben der Animation: Canvas, Tinte, Pastell (Werte aus design.py)."""
+    """Farben der Animation (Werte aus design.py): Creme, Tinte, Orange."""
     background: str = ds.ANIM_LIGHT["background"]
     text: str = ds.ANIM_LIGHT["text"]
     muted: str = ds.ANIM_LIGHT["muted"]
-    accent: str = ds.ANIM_LIGHT["accent"]
+    accent: str = ds.ANIM_LIGHT["accent"]     # Orange: Fortschritt, Ergebnisband
+    highlight: str = ds.ANIM_LIGHT["highlight"]
     good: str = ds.ANIM_LIGHT["good"]     # Markierung »ok«
     bad: str = ds.ANIM_LIGHT["bad"]       # Markierung »bad«
     soft: str = ds.ANIM_LIGHT["soft"]     # Hairline, Fortschrittsspur
@@ -101,7 +104,7 @@ def job_from_result(result, *, theme: Theme | None = None, quality: str = "low",
     Baut den Auftrag aus dem Rechenweg irgendeines dmatkit-Ergebnisses
     (`to_binary(409)`, `truth_table(...)`, `resolution(...)`, ...): ein Bild je
     Schritt mit Regel, Erklärung, Zwischenergebnissen und Tabelle, am Ende die
-    Ergebnisgrössen in Rot. Mit `figure` (matplotlib, etwa aus dem Reiter
+    Ergebnisgrössen in Orange. Mit `figure` (matplotlib, etwa aus dem Reiter
     »Zeichnung«) steht die Zeichnung als Überblick am Anfang.
     """
     from ..rechnen.render import text_any, tex_to_text
@@ -179,14 +182,17 @@ INSTALL_HINT = ("pip install manimgx   # Rendering und Videoausgabe in einem Pak
 # Die Szene
 # --------------------------------------------------------------------------
 
-def _pick_font(wish=("Inter",)) -> str | None:
-    """Erste System-Schrift aus der Wunschliste (nur per Name auffindbar), sonst None."""
+def _register_fonts() -> bool:
+    """Mitgelieferte Schriften (Geist, Bricolage) bei Manim CE über Pango anmelden; manimgx liest font_paths."""
+    if engine() == "manimgx":
+        return True
     try:
-        from matplotlib import font_manager
-        have = {f.name for f in font_manager.fontManager.ttflist}
+        import manimpango
+        for path in ds.font_files():
+            manimpango.register_font(str(path))
+        return "Geist" in manimpango.list_fonts()
     except Exception:
-        return None
-    return next((n for n in wish if n in have), None)
+        return False
 
 
 def _build_scenes():
@@ -196,20 +202,20 @@ def _build_scenes():
      GrowFromCenter, Transform, ReplacementTransform, DOWN, LEFT, RIGHT, UP, DR, UL) = (
         getattr(mod, n) for n in ("Scene VGroup FadeIn FadeOut Create Line Rectangle ImageMobject LaggedStart Indicate "
                                   "Flash GrowFromCenter Transform ReplacementTransform DOWN LEFT RIGHT UP DR UL").split())
-    if engine() == "manimgx":
-        font = _pick_font() or "Noto Sans"
-        display_font = _pick_font(("EB Garamond",)) or font
-    else:
-        font = _pick_font()                 # Manim CE: Inter, sonst Standardschrift
-        display_font = _pick_font(("EB Garamond",)) or font
+    gx = engine() == "manimgx"
+    have = _register_fonts()
     ease = getattr(mod, "ease_in_out_sine", None)
     Rounded = getattr(mod, "RoundedRectangle", None)
     Circle = getattr(mod, "Circle", None)
 
     def Text(*args, display=False, **kw):
-        fam = display_font if display else font
-        if fam:
-            kw.setdefault("font", fam)
+        """Geist; display=True: Bricolage Grotesque Bold (Titel). Ohne die Schriften: Engine-Standard."""
+        if have:
+            kw.setdefault("font", "Bricolage Grotesque" if display else "Geist")
+            if display:
+                kw.setdefault("weight", "BOLD")
+            if gx:
+                kw.setdefault("font_paths", [str(ds.FONT_DIR)])
         return mod.Text(*args, **kw)
 
     def wrap(text, width):
@@ -218,8 +224,8 @@ def _build_scenes():
     class RechenwegScene(Scene):
         """
         Titelkarte, dann je Schritt ein Bild: grosse Schrittnummer, Regel als Chip,
-        Zwischenergebnisse, Tabelle (zeilenweise, markierte Zeilen rot hinterlegt).
-        Unten läuft eine Fortschrittsleiste mit; das Ergebnis steht zuletzt auf einem roten Balken.
+        Zwischenergebnisse, Tabelle (zeilenweise, markierte Zeilen hinterlegt).
+        Unten läuft eine Fortschrittsleiste mit; das Ergebnis steht zuletzt auf einem orangen Band.
         """
 
         W, BAR_Y = 14.2, -3.85
@@ -253,12 +259,12 @@ def _build_scenes():
             self.play(*anims, run_time=run_time * self.speed, **kw)
 
         def orbs(self, th):
-            """Drei weiche Pastell-Orbs: konzentrische Kreise mit sehr geringer Deckkraft."""
+            """Drei weiche warme Glows (Hero-Töne): konzentrische Kreise mit sehr geringer Deckkraft."""
             if Circle is None or os.environ.get("DMATKIT_NO_ORBS"):
                 return VGroup()
-            dark = th.background.lower() < "#808080"
-            spots = [(4.8, 2.2, 3.4, ds.LAVENDER), (6.2, 0.2, 2.4, ds.PEACH),
-                     (2.6, 3.4, 2.2, ds.MINT)]
+            dark = th.background.lower() == ds.ANIM_DARK["background"]
+            spots = [(4.8, 2.2, 3.4, ds.ORBS[0]), (6.2, 0.2, 2.4, ds.ORBS[1]),
+                     (2.6, 3.4, 2.2, ds.ORBS[2])]
             rings = []
             for x, y, r, color in spots:
                 for k in range(32):
@@ -344,7 +350,7 @@ def _build_scenes():
                 else:
                     group.to_edge(UP, buff=1.15).to_edge(LEFT, buff=0.85)
 
-                # Hintergrund-Elemente: roter Balken (Ergebnis), Zeilenfarbe (Tabelle)
+                # Hintergrund-Elemente: oranges Band (Ergebnis), Zeilenfarbe (Tabelle)
                 extras = []
                 if picture is not None:
                     picture.move_to([0, -1.0, 0])      # die ganze freie Fläche unter der Überschrift
@@ -354,17 +360,17 @@ def _build_scenes():
                                        color=th.soft, stroke_width=3)).move_to(picture)
                     extras += [frame, picture]
                 if final:
-                    bw, bh = W + 0.4, group.height + 1.3
+                    bw, bh = W - 0.8, group.height + 1.3
                     band = (Rounded(corner_radius=0.35, width=bw, height=bh, color=th.accent,
                                     fill_color=th.accent, fill_opacity=1, stroke_width=0) if Rounded else
                             Rectangle(width=bw, height=bh, color=th.accent,
                                       fill_color=th.accent, fill_opacity=1, stroke_width=0))
-                    band.move_to(group)
+                    band.move_to([0, group.get_center()[1], 0])      # mittig; die Gruppe steht links darauf
                     extras.append(band)
                 if table_rows:
                     for r, rg in enumerate(table_rows):
                         if marks[r] in ("hi", "bad", "ok") and r > 0:
-                            tone = {"ok": th.good, "bad": th.bad, "hi": th.muted}[marks[r]]
+                            tone = {"ok": th.good, "bad": th.bad, "hi": th.accent}[marks[r]]
                             hl = Rectangle(width=tbl.width + 0.5, height=0.44, stroke_width=0,
                                            fill_color=tone, fill_opacity=0.16)
                             hl.move_to([tbl.get_center()[0], rg.get_center()[1], 0])
@@ -418,6 +424,49 @@ def _build_scenes():
 
 
 # --------------------------------------------------------------------------
+# Themen-Szenen (didaktischer 3Blue1Brown-Stil): je Thema eine Datei anim_<thema>.py
+# mit build_scenes() und den job_from_*-Helfern; hier nur angemeldet.
+# --------------------------------------------------------------------------
+
+#: Welche Funktion die Szene baut (alles andere kommt aus _build_scenes).
+_BUILDERS: dict[str, str] = {}
+#: Ungefähre Zahl der Teilanimationen je Szene, für den Fortschrittsbalken.
+_ERWARTET: dict[str, int] = {}
+
+
+def _neue_szenen(modul: str, erwartet: dict[str, int], **szenen: str) -> None:
+    """Meldet die Szenen aus anim_<modul>.py an (Klassenname je Schlüssel); gebaut wird erst im Kindprozess."""
+    name = f"_build_{modul}_scenes"
+    globals()[name] = lambda: importlib.import_module(f".anim_{modul}", __package__).build_scenes()
+    for key, cls in szenen.items():
+        SCENE_NAMES[key] = cls
+        _BUILDERS[key] = name
+    _ERWARTET.update(erwartet)
+
+
+_neue_szenen("aussagenlogik", {"wahrheitstabelle": 14, "aequivalenz": 14},
+             wahrheitstabelle="WahrheitstabelleScene", aequivalenz="AequivalenzScene")
+
+_neue_szenen("praedikate", {"quantoren": 12}, quantoren="QuantorenScene")
+
+_neue_szenen("kalkuel", {"resolution": 14, "schlussregel": 10},
+             resolution="ResolutionScene", schlussregel="SchlussregelScene")
+_neue_szenen("algorithmen", {"wachstum": 12, "o_notation": 12},
+             wachstum="WachstumScene", o_notation="ONotationScene")
+_neue_szenen("rekursion", {"aufrufbaum": 14}, aufrufbaum="AufrufbaumScene")
+_neue_szenen("induktion", {"domino": 12, "induktion_quadrate": 12},
+             domino="DominoScene", induktion_quadrate="InduktionQuadrateScene")
+_neue_szenen("zaehlen", {"kombinationen": 14, "inklusion": 12},
+             kombinationen="KombinationenScene", inklusion="InklusionScene")
+_neue_szenen("relationen", {"verkettung": 40, "huellen": 40, "aequivalenzklassen": 28, "hasse": 22},
+             verkettung="VerkettungScene", huellen="HuellenScene", aequivalenzklassen="AequivalenzklassenScene",
+             hasse="HasseScene")
+_neue_szenen("spezialgraphen", {"matching": 24, "bipartit": 30, "euler": 28, "baum": 30},
+             matching="MatchingScene", bipartit="BipartitScene", euler="EulerScene", baum="BaumScene")
+_neue_szenen("graphen", {"handshake": 36, "isomorphie": 36, "adjazenzmatrix": 40},
+             handshake="HandshakeScene", isomorphie="IsomorphieScene", adjazenzmatrix="AdjazenzmatrixScene")
+
+# --------------------------------------------------------------------------
 # Rendern
 # --------------------------------------------------------------------------
 
@@ -433,7 +482,7 @@ if {pkg!r} not in sys.modules:
     sys.modules[{pkg!r}] = _p
     _spec.loader.exec_module(_p)
 _mod = importlib.import_module({pkg!r} + ".grafik.anim")
-for _key, _cls in _mod._build_scenes().items():
+for _key, _cls in getattr(_mod, {builder!r})().items():
     _cls.__module__ = __name__
     globals()[_mod.SCENE_NAMES[_key]] = _cls
 '''
@@ -461,7 +510,8 @@ def render(job: AnimationJob, *, progress: Callable[[int, str], None] | None = N
     work = Path(out_dir) if out_dir else Path(tempfile.mkdtemp(prefix="dmatkit-anim-"))
     work.mkdir(parents=True, exist_ok=True)
     script = work / "scene_runner.py"
-    script.write_text(_RUNNER.format(pkg=(__package__ or here.name).split(".")[0], here=str(here)),
+    script.write_text(_RUNNER.format(pkg=(__package__ or here.name).split(".")[0], here=str(here),
+                                     builder=_BUILDERS.get(job.scene, "_build_scenes")),
                       encoding="utf-8")
 
     res, fps, flag = QUALITIES.get(job.quality, QUALITIES["low"])
@@ -485,7 +535,7 @@ def render(job: AnimationJob, *, progress: Callable[[int, str], None] | None = N
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=1)
     # Die Engine zählt je Animation von 0 bis 100; für einen Balken, der nicht
     # zurückspringt, zählen wir die abgeschlossenen Animationen mit.
-    expected = len(job.slides) * 8 + 3
+    expected = _ERWARTET.get(job.scene, len(job.slides) * 8 + 3)
     log: list[str] = []
     done = last = 0
     timed_out = threading.Event()

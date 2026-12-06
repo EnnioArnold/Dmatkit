@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests für dmatkit.aufgaben.exercises: python3 tests/tests_exercises.py
 
-Jede Aufgabe der Serien 1 bis 9, des Lerngerüsts und der Vorlesungsbeispiele muss laufen und mit dem Soll
+Jede Aufgabe der Serien 1 bis 12, des Lerngerüsts und der Vorlesungsbeispiele muss laufen und mit dem Soll
 übereinstimmen. Die Soll-Werte stammen aus den Serien, der Mitschrift, Python-Builtins oder Brute-Force,
 nie aus der Ausgabe von dmatkit selbst. Dieser Test rechnet die wichtigsten Werte noch einmal unabhängig nach.
 """
@@ -50,7 +50,7 @@ for k in ex.EXERCISES:
 # ==========================================================================
 # 2. Aufbau und Vollständigkeit
 # ==========================================================================
-wochen = {w: ex.liste(w) for w in range(1, 10)}
+wochen = {w: ex.liste(w) for w in range(1, 13)}
 ok(sum(len(v) for v in wochen.values()) == len(ex.EXERCISES))
 ok(all(len(v) > 0 for v in wochen.values()))
 ok(ex.liste() == list(ex.EXERCISES))
@@ -60,16 +60,16 @@ for art in ("Serie", "Beispiel", "Lerngerüst", "optional"):
     sub = ex.liste(art=art)
     ok(len(sub) > 0 and all(ex.aufgabe(k).kind == art for k in sub))
 ok(ex.liste(3, "serie") == [k for k in wochen[3] if ex.aufgabe(k).kind == "Serie"])
-raises(KeyError, ex.liste, 10, text="keine Aufgaben")
+raises(KeyError, ex.liste, 13, text="keine Aufgaben")
 raises(KeyError, ex.liste, "Woche drei", text="Unbekannte Woche")
 repr(ex.liste(2))
 ex.liste(2)._repr_html_()
 ok(repr(ex.liste(art="Beispiel")).count("\n") >= 10)
 
 ids = list(ex.EXERCISES)
-ok(len(ids) == len(set(ids)) and all(re.fullmatch(r"(SW|LG)[1-9]\.[A-Za-z0-9]+", k) for k in ids))
+ok(len(ids) == len(set(ids)) and all(re.fullmatch(r"(SW|LG)\d+\.[A-Za-z0-9]+", k) for k in ids))
 for k, e in ex.EXERCISES.items():
-    ok(e.id == k and 1 <= e.week <= 9 and str(e.week) == k[2], k)
+    ok(e.id == k and 1 <= e.week <= 12 and str(e.week) == re.match(r"(?:SW|LG)(\d+)", k).group(1), k)
     ok(isinstance(e.title, str) and len(e.title) > 3 and isinstance(e.task, str) and len(e.task) > 10, k)
     ok(callable(e.call) and len(e.expected) >= 1, k)
     ok(isinstance(e.hint, str) and e.hint != "", f"{k}: Hinweis fehlt")
@@ -95,6 +95,9 @@ SOLL = {
         "SW8.12a", "SW8.12b", "SW8.12c", "SW8.13", "SW8.14a", "SW8.14b", "SW8.15", "SW8.16", "SW8.17", "SW8.18",
         "SW8.19a", "SW8.19b", "SW8.19c", "SW8.20a", "SW8.20b", "SW8.21", "SW8.22a", "SW8.22b", "SW8.22c"],
     9: [f"SW9.{i}" for i in range(1, 14)] + ["SW9.14a", "SW9.14b"],
+    10: ["SW10.1", "SW10.2", "SW10.3", "SW10.4a", "SW10.4b", "SW10.5", "SW10.6", "SW10.8", "SW10.12", "SW10.13", "SW10.14", "SW10.15a", "SW10.15b", "SW10.15c", "SW10.15d"]
+        + [f"SW10.7{c}" for c in "abcdefghij"] + [f"SW10.8{c}" for c in "abcdefg"],
+    12: ["SW12.1a", "SW12.1b", "SW12.3", "SW12.4", "SW12.5", "SW12.7", "SW12.8", "SW12.10", "SW12.11", "SW12.14", "SW12.15", "SW12.16"],
 }
 for w, soll in SOLL.items():
     for k in soll:
@@ -102,6 +105,9 @@ for w, soll in SOLL.items():
         if w >= 6:                                       # in den Unterlagen steht keine Lösung: als eigene gekennzeichnet
             ok("Lösung eigen" in ex.aufgabe(k).source or "Beispiel im Text" in ex.aufgabe(k).source, f"{k}: Lösung eigen fehlt")
     ok(set(soll) <= set(wochen[w]))
+ok({"SW11.4", "SW11.5", "SW11.9a", "SW11.9d", "SW11.11", "SW11.12", "SW11.13", "SW11.14", "LG10.a", "LG10.c", "LG10.d", "LG10.e", "LG11.a", "LG11.c",
+    "LG6.a", "LG6.b1", "LG6.b4", "LG6.b5", "LG8.b1", "LG8.c", "LG8.e1", "LG8.e2", "LG9.a1", "LG9.a2", "LG9.g", "LG9.h",
+    "SW12.B1", "LG12.a", "LG12.b", "LG12.c", "LG12.d", "LG12.e", "LG12.f", "LG12.g"} <= set(ex.EXERCISES))
 for pref in ("LG1.a1", "LG1.b1", "LG1.c1", "LG1.d", "LG1.e", "LG1.f", "LG2.a", "LG2.b", "LG2.c1", "LG2.d1", "LG2.e1", "LG3.a", "LG3.b1", "LG3.c1",
              "LG4.a1", "LG4.b", "LG4.c", "LG4.d", "LG5.a", "LG5.b1"):
     ok(pref in ex.EXERCISES, pref)
@@ -118,8 +124,8 @@ msg = raises(KeyError, ex.aufgabe, "SW3.5")
 ok("SW3.5a" in msg, "Vorschläge bei Teil-Schlüssel")
 raises(KeyError, ex.aufgabe, "SW3.55")
 raises(KeyError, ex.aufgabe, "quatsch", text="liste()")
-raises(KeyError, ex.loesen, "SW10.1")
-raises(KeyError, ex.pruefen, "SW10.1")
+raises(KeyError, ex.loesen, "SW13.1")
+raises(KeyError, ex.pruefen, "SW13.1")
 for k in ex.EXERCISES:
     r = ex.loesen(k)
     ok(isinstance(r, Result) and len(r.steps) > 0, k)
@@ -272,4 +278,4 @@ ok(a1 == a2 and all(v for _, v in a1))
 ok(repr(ex.loesen("SW5.1a")) == repr(ex.loesen("SW5.1a")))
 
 print(f"tests_exercises.py: {N[0]} Prüfungen bestanden, {len(ex.EXERCISES)} Aufgaben ("
-      + ", ".join(f"SW{w}: {len(wochen[w])}" for w in range(1, 10)) + ")")
+      + ", ".join(f"SW{w}: {len(wochen[w])}" for w in range(1, 13)) + ")")
