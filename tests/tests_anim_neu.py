@@ -18,7 +18,7 @@ from dmatkit.grafik import anim  # noqa: E402
 from dmatkit.grafik import (anim_algorithmen as alg, anim_aussagenlogik as al,  # noqa: E402
                             anim_graphen as gra, anim_induktion as ind, anim_kalkuel as kal,
                             anim_praedikate as pra, anim_rekursion as rek, anim_relationen as rel,
-                            anim_zaehlen as zae)
+                            anim_spezialgraphen as spe, anim_zaehlen as zae)
 
 #: Szenenschlüssel → Auftrag (je Szene mindestens ein Fall, einige mit Sonderfall).
 JOBS = {
@@ -54,6 +54,16 @@ JOBS = {
         "[1,1],[2,2],[3,3],[4,4],[5,5],[6,6],[1,4],[4,1],[2,5],[5,2],[3,6],[6,3]", [1, 2, 3, 4, 5, 6]),
     "hasse": lambda: rel.job_from_hasse(_teiler(), [1, 2, 3, 4, 6, 8, 12]),
     "hasse_kette": lambda: rel.job_from_hasse([(1, 1), (2, 2), (3, 3), (1, 2), (2, 3), (1, 3)]),
+    "matching": lambda: spe.job_from_matching("L1-R1, L1-R2, L2-R2, L2-R3, L3-R1, L3-R3"),
+    "matching_hall": lambda: spe.job_from_matching("L1-R1, L2-R1, L3-R1, L3-R2, L2-R2, L4-R3, L4-R4"),
+    "matching_seiten": lambda: spe.job_from_matching("L1-R1, L1-R2, L2-R1, L2-R2, L3-R1, L3-R2"),
+    "bipartit_ja": lambda: spe.job_from_bipartit("A-B, B-C, C-D, D-A, A-E"),
+    "bipartit_nein": lambda: spe.job_from_bipartit("A-B, B-C, C-D, D-E, E-A, A-F"),
+    "euler": lambda: spe.job_from_euler("A-B, B-C, C-A, A-D, B-D, C-D",
+                                        {"A": (0.5, 1), "B": (0, 0), "C": (1, 0), "D": (0.5, 0.35)}),
+    "euler_kreis": lambda: spe.job_from_euler("A-B, B-C, C-D, D-A, A-C"),
+    "baum": lambda: spe.job_from_baum("A-B, A-C, C-D, C-E, E-F, B-G", "A"),
+    "baum_wurzel_blatt": lambda: spe.job_from_baum("A-B, A-C, C-D", "D"),
 }
 
 
@@ -98,6 +108,18 @@ def test_job_values():
     assert [len(c) for c in k["klassen"]] == [3, 2, 2] and k["elemente"][0] == "-3"
     h = rel.job_from_hasse(_teiler(), [1, 2, 3, 4, 6, 8, 12]).slides[0]
     assert (h["minimal"], sorted(h["maximal"], key=int), len(h["kanten"]), len(h["paare"])) == (["1"], ["8", "12"], 8, 15)
+    m = spe.job_from_matching("L1-R1, L1-R2, L2-R2, L2-R3, L3-R1, L3-R3").slides[0]
+    assert len(m["matching"]) == 3 and m["hall"] is None
+    m = spe.job_from_matching("L1-R1, L2-R1, L3-R1, L3-R2, L2-R2, L4-R3, L4-R4").slides[0]
+    assert m["matching"] is None and (len(m["hall"]), len(m["nachbarn"])) == (3, 2)
+    b = spe.job_from_bipartit("A-B, B-C, C-A").slides[0]
+    assert b["konflikt"] is not None and len(b["kreis"]) == 3 and b["schritte"][0] == ["A", 0, None]
+    b = spe.job_from_bipartit("A-B, B-C, C-D, D-A").slides[0]
+    assert b["konflikt"] is None and sorted(b["L"]) == ["A", "C"]
+    e = spe.job_from_euler("A-B, B-C, C-A, A-D, B-D, C-D", {"A": (.5, 1), "B": (0, 0), "C": (1, 0), "D": (.5, .35)}).slides[0]
+    assert e["flaechen"] == 4 and len(e["baum"]) == 3 and len(e["zusatz"]) == 3     # |F| = 2 − 4 + 6 (euler_formula)
+    t = spe.job_from_baum("A-B, A-C, C-D", "A").slides[0]
+    assert t["tiefe"] == {"A": 0, "B": 1, "C": 1, "D": 2} and t["blaetter"] == ["B", "D"] and t["hoehe"] == 2
 
 
 def test_bad_input_is_rejected():
@@ -121,7 +143,15 @@ def test_bad_input_is_rejected():
            lambda: rel.job_from_huellen([(i, i + 1) for i in range(1, 9)], "transitiv"),
            lambda: rel.job_from_restklassen(9),
            lambda: rel.job_from_aequivalenzklassen([(1, 1), (2, 2), (1, 2)]),
-           lambda: rel.job_from_hasse([(1, 2), (2, 1)])]
+           lambda: rel.job_from_hasse([(1, 2), (2, 1)]),
+           lambda: spe.job_from_matching("A-B, B-C, C-A"),
+           lambda: spe.job_from_matching("L1-R1, L2-R1, L3-R1, L4-R1, L5-R1, L6-R1, L7-R1"),
+           lambda: spe.job_from_bipartit("A>B, B>C"),
+           lambda: spe.job_from_euler("A-B, C-D"),
+           lambda: spe.job_from_euler("A-B, A-C, A-D, A-E, B-C, B-D, B-E, C-D, C-E, D-E"),
+           lambda: spe.job_from_euler("A-B, B-C, C-D, D-A, A-C", {"A": (0, 1), "B": (1, 1), "C": (0, 0), "D": (1, 0)}),
+           lambda: spe.job_from_baum("A-B, B-C, C-A", "A"),
+           lambda: spe.job_from_baum("A-B, B-C", "Z")]
     for make in bad:
         try:
             make()
