@@ -45,14 +45,6 @@ def test_plot_and_anim_themes():
     assert anim.Theme().accent == D.PRIMARY and anim.Theme.dark().background == D.SURFACE_DEEP
 
 
-def test_legacy_names_for_app():
-    """Die App (bis zur Umstellung) liest diese Alt-Namen."""
-    for name in ("R_CARD", "R_INPUT", "T_PAGE", "SHADOW_HOVER", "UI_FONTS", "DISPLAY_FONTS",
-                 "MONO_FONTS", "LETTER_SPACING", "MINT", "PEACH", "LAVENDER", "SKY", "ROSE"):
-        assert hasattr(D, name), name
-    assert D.SHADOW_HOVER[3] == 0                                    # flach: kein Schatten
-
-
 def test_fonts_bundled():
     names = {p.name for p in D.font_files()}
     assert {"Geist-Regular.ttf", "Geist-SemiBold.ttf", "BricolageGrotesque-Bold.ttf",

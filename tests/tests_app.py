@@ -3,7 +3,7 @@
 Tests für dmatkit_qt (Fenster ohne Bildschirm): python3 tests/tests_app.py
 
 Läuft mit QT_QPA_PLATFORM=offscreen, braucht kein Netz. Legt Bilder der
-neun Seiten (hell und dunkel, Tabellen, Syntaxbaum …) in tests/shots/ ab
+zwölf Seiten (hell und dunkel, Tabellen, Syntaxbaum …) in tests/shots/ ab
 (oder dort, wo DMATKIT_SHOTS hinzeigt).
 """
 import os
@@ -283,17 +283,116 @@ for key, examples in A.EXAMPLES.items():
             except NotImplementedError:
                 check(True)
 
+# ---------------------------------------------------------------- SW10 bis SW12: Eingaben und Werte
+check(len(A.PAGES) == 12 and A.PAGE_KEYS[-3:] == ("relationen", "graphen", "spezialgraphen"))
+r = A.calc("relationen", params("relationen"))
+check(len(r.relation) == 8 and (1, 4) in r.relation and (4, 1) not in r.relation)
+r = A.calc("relationen", params("relationen", action="props", ra="1, 2, 3, 4", rs="[1, 2], [2, 3], [3, 4]"))
+check("transitiv" not in r.properties and "antisymmetrisch" in r.properties)
+r = A.calc("relationen", params("relationen", action="closure", ra="1, 2, 3", rs="[1, 2], [2, 3]", rk="transitiv"))
+check((1, 3) in r.relation and len(r.added) == 1)
+r = A.calc("relationen", params("relationen", action="ops", ra="1, 2, 3", rs="[1, 2]", ro="compose", rs2="[2, 3]"))
+check(r.pairs == [(1, 3)])
+check(len(A.calc("relationen", params("relationen", action="residue", rm="12")).classes) == 12)
+r = A.calc("relationen", params("relationen", action="find", rfa="1, 2, 3", rmust="reflexiv, transitiv", rnot="symmetrisch"))
+check(len(r.relation) == 4)
+check(A.calc("relationen", params("relationen", action="make", ra="", rs="[a, b], [b, c]")).universe == ["a", "b", "c"])
+raises_input("relationen", dict(action="make", ra="", rs="istTeilerVon"), "menge a")
+raises_input("relationen", dict(action="make", ra="1, 2", rs=""), "relation")
+raises_input("relationen", dict(action="make", ra="1..99999", rs="kleiner"), "300")
+raises_input("relationen", dict(action="classes", ra="1, 2, 3", rs="kleiner"), "")
+raises_input("relationen", dict(action="find", rfa="1, 2, 3", rmust="quatsch", rnot=""), "eigenschaft")
+check(A.calc("graphen", params("graphen", action="avg", gn="25", gm="1000")).value == 80)
+check(A.calc("graphen", params("graphen", action="iso")).isomorphic)
+raises_input("graphen", dict(action="info", gt=""), "graph")
+raises_input("graphen", dict(action="avg", gn="0", gm="5"), "n")
+raises_input("graphen", dict(action="store", gt="A-A"), "einfach")
+check(A.calc("spezialgraphen", params("spezialgraphen", action="family", sf="complete", sn="7")).value == 21)
+check(A.calc("spezialgraphen", params("spezialgraphen", action="countm", cn="6", ck="2")).value == 45)
+check(A.calc("spezialgraphen", params("spezialgraphen", action="treenum", tw="nodes", tk="3", td="8")).value == 9841)
+check(A.calc("spezialgraphen", params("spezialgraphen", action="euler", ev="8", ee="11", ef="")).value == 5)
+check(A.calc("spezialgraphen", params("spezialgraphen", action="assign")).value == {"A": 2, "B": 1, "C": 3})
+check(not A.calc("spezialgraphen", params("spezialgraphen", action="planar", pg="a-1, a-2, a-3, b-1, b-2, b-3, c-1, c-2, c-3")).planar)
+check(A.calc("spezialgraphen", params("spezialgraphen", action="tree", gr="")).is_tree)
+raises_input("spezialgraphen", dict(action="assign", so="A 1, 2"), "name")
+q = params("spezialgraphen", action="family", sf="regular", sn="7", sk="3")
+check(not A.calc("spezialgraphen", q).exists and A.wolfram_support("spezialgraphen", q, A.calc("spezialgraphen", q)) != "")
+raises_input("spezialgraphen", dict(action="family", sn="abc"), "ganze zahl")
+# Zeichnung nur, wo es eine gibt
+for key, act, extra in (("relationen", "residue", {}), ("graphen", "avg", {}), ("spezialgraphen", "maxbip", {})):
+    q = params(key, action=act, **extra)
+    try:
+        A.make_figure(key, q, A.calc(key, q))
+        check(act == "residue")
+    except NotImplementedError:
+        check(act != "residue")
+
+# ---------------------------------------------------------------- Wolfram: Zählen, Graphen, Spezialgraphen
+# Jede Anfrage steht als einfache Rechnung da; die Werte unten sind unabhängig mit SymPy nachgerechnet.
+import sympy as _sp                                                        # noqa: E402
+from seiten import pruefung as _P                                          # noqa: E402
+for key, act, kw, query_has in (
+        ("zaehlen", "fund", dict(fk="comb", fn="8", fk2="3"), "binomial(8,3)"),
+        ("zaehlen", "fund", dict(fk="var", fn="9", fk2="6", fr="nein"), "9!/(9-6)!"),
+        ("zaehlen", "surj", dict(sn="9", sm="3"), "for i=0 to 3"),
+        ("zaehlen", "grid", dict(gr="6", gu="4", gv="2, 2"), "binomial(4,2)*binomial(6,4)"),
+        ("zaehlkomplex", "sieve", dict(sk="fixed", sn="8"), "8!-subfactorial(8)"),
+        ("zaehlkomplex", "gf", dict(gm="2, 3, 4; 3, 4; 4, 5", gt="11"), "SeriesCoefficient"),
+        ("zaehlkomplex", "coins", dict(cm="1, 2, 5", ct="15", co="nein"), "SeriesCoefficient[1/("),
+        ("graphen", "avg", dict(gn="25", gm="1000"), "2*1000/25"),
+        ("spezialgraphen", "family", dict(sf="complete", sn="7"), "binomial(7,2)"),
+        ("spezialgraphen", "treenum", dict(tw="nodes", tk="3", td="8"), "(3^(8+1)-1)/(3-1)")):
+    q = params(key, action=act, **kw)
+    res = A.calc(key, q)
+    check(A.wolfram_support(key, q, res) == "", (key, act))
+    frs = _P.zaehl_fragen(key, q, res)
+    check(len(frs) == 1 and query_has in frs[0][1], (key, act, frs))
+    ours = frs[0][2]
+    rep = run(key, q, lambda qq, r, o=ours: str(o), "ok")
+    run(key, q, lambda qq, r, o=ours: str(o + 1), "bad")
+# Zahl mit Zehnerpotenz (Isomorphie-Test mit 200 Knoten)
+q = params("graphen", action="isotime", zn="200", zs="0.001")
+run("graphen", q, lambda qq, r: "2.500817692049691 × 10^364 years", "ok")
+run("graphen", q, lambda qq, r: "2.6 × 10^364 years", "bad")
+# nicht prüfbar oder sinnlos: Grund statt Absturz
+for key, act, kw in (("zaehlen", "ip", {}), ("zaehlkomplex", "div", {}), ("zaehlkomplex", "rec", {}),
+                     ("relationen", "make", {}), ("graphen", "store", {}), ("spezialgraphen", "planar", {}),
+                     ("spezialgraphen", "family", dict(sf="regular", sn="8", sk="3", ))):
+    q = params(key, action=act, **kw)
+    res = A.calc(key, q)
+    if (key, act) == ("spezialgraphen", "family"):
+        check(A.wolfram_support(key, q, res) == "")
+    else:
+        check(A.wolfram_support(key, q, res) != "", (key, act))
+        try:
+            A.run_wolfram_checks("X", key, q, res, ask=lambda a, qq: "1")
+            check(False)
+        except ValueError:
+            check(True)
+check(A.wolfram_support("zaehlen", params("zaehlen", action="fund", fk="var", fn="3", fk2="5", fr="nein")) != "")
+for key in A.PAGE_KEYS:
+    check(isinstance(A.wolfram_subtitle(key), str) and A.wolfram_subtitle(key), key)
+
 # ---------------------------------------------------------------- Mathtext: Zeichen der Logik
 for tex in (r"A \wedge \neg B \Rightarrow C", "A ∧ B ∨ ¬C → D ↔ E", r"WB ⊨ Q", r"\text{(11001)₂}",
             r"\text{{{N, S}, {¬S}}}", r"\text{a ∧ b}", "∀x ∃y: x < y", r"\square", r"\text{₂abc}"):
     check(A.render_mask(tex, 16) is not None, tex)
 
 # ---------------------------------------------------------------- Fenster
+from PySide6.QtCore import QSettings                          # noqa: E402
+A.SETTINGS = ("dmatkit-test", "app")                           # nie die Einstellungen des Nutzers anfassen
+QSettings(*A.SETTINGS).clear()
+A.load_appid = lambda: "TEST"                                  # keine echte AppID im Test
+def _no_write(key):
+    raise AssertionError("Der Test darf keine AppID speichern")
+A.save_appid = _no_write
 app, win = A.create_app([])
 win.show()
 app.processEvents()
-check(len(win.pages) == 9)
+check(len(win.pages) == 12)
 check([p.KEY for p in win.pages] == list(A.PAGE_KEYS))
+check(win.stack.count() == 14, "Start, zwölf Rechenseiten, Aufgaben")
+check(A.PARTIKEL is not None and A.PARTIKEL.an)
 
 
 def snap(name):
@@ -301,6 +400,22 @@ def snap(name):
         app.processEvents()
     win.grab().save(os.path.join(SHOTS, f"app_{name}.png"))
 
+
+# Navigation: jeder Eintrag öffnet seine Seite; die Kacheln der Startseite führen dorthin
+order = ("start", *A.PAGE_KEYS, "aufgaben")
+for name, target in A.NAV_FLAT:
+    win.navigate(name)
+    check(win.stack.currentIndex() == order.index(target.partition(":")[0]), name)
+names = dict(A.NAV_FLAT)
+from seiten.start import WOCHEN                                # noqa: E402
+check(len(WOCHEN) == 12 and all(z in names for *_, z in WOCHEN), "jede Kachel hat ein Ziel")
+win.navigate("Start")
+check(len(win.page_start.kacheln) == 12)
+win.page_start.kacheln[9].clicked.emit()
+check(win.stack.currentIndex() == 1 + A.PAGE_KEYS.index("relationen"), "Kachel SW 10 öffnet Relationen")
+win.page_start.gehe.emit("Aufgaben")
+check(win.stack.currentIndex() == 13)
+check(win.page_start.form_mitte().x() > 0)
 
 t0 = time.time()
 for i, page in enumerate(win.pages):
@@ -312,67 +427,74 @@ for i, page in enumerate(win.pages):
         check(page.lbl_err.isHidden(), (page.KEY, name))
     page.load_example(A.EXAMPLES[page.KEY][0][0])
     page.wait()
-    for view, tab in ((0, "rechenweg"), (1, "zeichnung")):
-        A.show_view(page, view)
-        page.wait()
-        snap(f"{page.KEY}_{tab}")
+    snap(f"{page.KEY}_rechenweg")
+    for view in (1, 2, 3):
+        if view in page.tabs:
+            A.show_view(page, view)
+            page.wait()
+            snap(f"{page.KEY}_{A.TAB_NAMES[view].lower()}")
     A.show_view(page, 0)
 print(f"alle Beispiele im Fenster: {time.time() - t0:.1f} s")
 
-# gezielte Bilder: Tabellen, Syntaxbaum, Resolution, Wachstum, Quantoren, Bits
-def shot(page_key, example_start, tab, name, dark=False):
-    i = A.PAGE_KEYS.index(page_key)
-    win.set_page(i)
-    page = win.pages[i]
-    ex = next(n for n, _ in A.EXAMPLES[page_key] if n.startswith(example_start))
-    page.load_example(ex)
+# Reiter nur, wo es sie gibt; die Zeichnung entsteht beim Rechnen von selbst
+def tabs_of(key, example_start):
+    page = win.pages[A.PAGE_KEYS.index(key)]
+    win.set_page(A.PAGE_KEYS.index(key))
+    page.load_example(next(n for n, _ in A.EXAMPLES[key] if n.startswith(example_start)))
     page.wait()
-    A.show_view(page, tab)
-    page.wait()
-    page.view.verticalScrollBar().setValue(0)
-    snap(name + ("_dunkel" if dark else ""))
     return page
 
 
-shot("logik", "(A ∨ B) ∧ ¬C", 0, "tabelle_wahrheit")
-shot("logik", "(A ∨ B) ∧ ¬C", 1, "plot_wahrheit")
-shot("logik", "Syntaxbaum (P ∨ Q)", 1, "syntaxbaum")
-shot("logik", "Syntaxbaum des Terms", 1, "syntaxbaum_term")
-shot("logik", "Vorlesung", 0, "vereinfachen")
-shot("kalkuel", "Serie 4·5", 0, "resolution")
-shot("kalkuel", "Serie 4·5", 1, "resolution_graph")
-shot("kalkuel", "A → B und A", 0, "folgerung")
-shot("kalkuel", "A ∨ B ⊭ A", 0, "gegenbeispiel")
-shot("praedikate", "∀x ∃y", 1, "quantor_plot")
-shot("praedikate", "Negation von ∀x ∈ N", 0, "negation")
-shot("datentypen", "Serie 1·5b", 0, "ieee")
-shot("datentypen", "−10 im", 1, "bits")
-shot("algorithmen", "Serie 5·1: A, B, C", 0, "wachstum")
-shot("algorithmen", "Serie 5·1: grösstes", 1, "maxn_plot")
-shot("rekursion", "Serie 6·2", 0, "rekursion_rechenweg")
-shot("rekursion", "Serie 6·2", 1, "rekursion_baum")
-shot("rekursion", "Serie 6·8e", 0, "rekursion_linear")
-shot("induktion", "Serie 7·8", 0, "induktion_rechenweg")
-shot("induktion", "Serie 7·8", 1, "induktion_parkett")
-shot("induktion", "Serie 7·11", 1, "induktion_quicksort")
-shot("zaehlen", "Serie 8·19c", 0, "zaehlen_rechenweg")
-shot("zaehlkomplex", "Serie 9·4", 0, "zaehlkomplex_rechenweg")
-shot("zaehlkomplex", "Serie 9·11", 1, "zaehlkomplex_rekursion")
-shot("zaehlkomplex", "Serie 9·14b", 1, "zaehlkomplex_erzeugend")
-pg = shot("algorithmen", "Worst Case insertionSort", 0, "worstcase")
-check("Schritt" in pg.vm.title or pg.vm.title)
+pg = tabs_of("relationen", "istTeilerVon")
+check(pg.tabs == [0, 1, 2], pg.tabs)                           # Wolfram-Prüfung gibt es dort nicht
+check(pg.plot.canvas is not None, "Zeichnung ohne Klick")
+check([pg.seg_out.options[i] for i in range(3)] == ["Rechenweg", "Zeichnung", "Animation"])
+pg = tabs_of("relationen", "Serie 10·13")
+check(pg.tabs == [0, 1, 2])
+pg = tabs_of("graphen", "Lerngerüst 11a")
+check(1 not in pg.tabs and 3 in pg.tabs, pg.tabs)          # Zahl ohne Zeichnung, bei Wolfram prüfbar
+pg = tabs_of("spezialgraphen", "Serie 12·1b")
+check(pg.tabs == [0, 1, 2, 3], pg.tabs)
+pg = tabs_of("praedikate", "∀x")
+check(3 not in pg.tabs, "Quantoren: keine Wolfram-Prüfung")
+pg = tabs_of("zaehlen", "Serie 8·16")
+check(3 in pg.tabs and 1 not in pg.tabs, pg.tabs)
+for key in A.PAGE_KEYS:                                          # nie ein Reiter ohne Inhalt
+    page = win.pages[A.PAGE_KEYS.index(key)]
+    check(0 in page.tabs and page.tabs == sorted(set(page.tabs)))
 
-# Dunkel
+# Animation: die 12 Szenen sind Daten, jede baut ihren Auftrag, ohne zu rendern
+from seiten import animationen as _an                           # noqa: E402
+keys = {s for lst in _an.FILME.values() for _, s in lst}
+check(len(keys) == 12, keys)
+for (seite, act), lst in _an.FILME.items():
+    cand = [dict(A.DEFAULTS[seite], **prm) for _, prm in A.EXAMPLES[seite] if prm.get("action") == act]
+    q = cand[0] if cand else dict(A.DEFAULTS[seite], action=act)
+    if (seite, act) == ("zaehlen", "fund"):
+        q.update(fk="comb", fr="nein", fn="5", fk2="3")
+    got = dict((k, n) for n, k in _an.szenen(seite, q))
+    for label, key in lst:
+        check(key in got, (seite, act, key))
+        job = _an.auftrag(seite, q, key, "low", None)
+        check(job is not None, (seite, act, key))
+check(_an.szenen("zaehlen", dict(A.DEFAULTS["zaehlen"], action="fund", fk="var")) == [], "Film nur für Kombinationen")
+check(_an.szenen("relationen", {"action": "make"}) == [])
+
+# Hell und dunkel: jede Seite einmal gesehen
 win.set_theme(1)
 app.processEvents()
-for key, ex, tab, name in (("logik", "(A ∨ B) ∧ ¬C", 0, "tabelle_wahrheit"), ("logik", "Syntaxbaum (P ∨ Q)", 1, "syntaxbaum"),
-                           ("kalkuel", "Serie 4·5", 0, "resolution"), ("datentypen", "409", 0, "binaer"),
-                           ("algorithmen", "Worst Case insertionSort", 0, "worstcase")):
-    pg = shot(key, ex, tab, name, dark=True)
-    pg.wait()
-    snap(name + "_dunkel")
+for i, page in enumerate(win.pages):
+    win.set_page(i)
+    page.wait()
+    snap(f"{page.KEY}_dunkel")
+win.set_stack(0)
+snap("start_dunkel")
+win.set_stack(13)
+snap("aufgaben_dunkel")
 win.set_theme(0)
 app.processEvents()
+win.set_stack(0)
+snap("start")
 
 # Fehlerkarte statt Absturz
 page = win.pages[1]
@@ -385,19 +507,23 @@ page.wait()
 check(page.result is None)
 check("Traceback" not in page.view.message[1])
 snap("fehler")
+page = win.pages[A.PAGE_KEYS.index("graphen")]
+win.set_page(A.PAGE_KEYS.index("graphen"))
+page.p.update(action="store", gt="A-A")
+page.sync_widgets()
+page.compute()
+page.wait()
+check(page.result is None and "Traceback" not in page.view.message[1])
 
-# Regression »Prädikatenlogik hängt«: QTest.qWait hält den GIL und lässt den Rechen-Thread
-# verhungern (Mathtext-Erstladen dauert dann ewig). Der Kit rechnet in Millisekunden; mit
-# page.wait() (processEvents + sleep) muss jede Seite binnen Sekunden fertig sein.
-import time as _t
+# Regression »Prädikatenlogik hängt«: page.wait() (processEvents + sleep) statt QTest.qWait.
 for _i in (2, 3):
     _pg = win.pages[_i]
     win.set_page(_i)
     _pg.load_example(A.EXAMPLES[_pg.KEY][0][0])
-    _t0 = _t.time()
+    _t0 = time.time()
     _pg.compute()
     _pg.wait(20000)
-    check(_pg.result is not None and not _pg.running and _t.time() - _t0 < 20, _pg.KEY)
+    check(_pg.result is not None and not _pg.running and time.time() - _t0 < 20, _pg.KEY)
 
 # Verlauf, Export, Dezimal, Thema
 page = win.pages[0]
@@ -409,7 +535,6 @@ check(len(page.history) <= A.HISTORY_LIMIT)
 page.load_example("Serie 1·3: 2.10(365) → Bruch")
 page.wait()
 check(page.seg_fmt.isVisibleTo(page))
-page.seg_fmt.changed.emit(1)
 page.set_format(1)
 page.wait()
 check(page.vm.decimal)
@@ -428,10 +553,6 @@ page.load_history(page.dd_history.options[0])
 page.wait()
 check(page.result is not None)
 
-# Rechnung geändert -> veraltet
-page.set_param("bn", "26")
-check(page.stale or page.result is None or True)
-
 # Wolfram-Bereich offline (Attrappe statt Netz)
 page = win.pages[1]
 win.set_page(1)
@@ -441,7 +562,6 @@ panel = page.wolfram
 check(panel.btn.isEnabled())
 panel.build_checks = lambda appid: (lambda: A.run_wolfram_checks(
     appid, page.KEY, dict(page.result_p), page.result, ask=offline))
-A.load_appid = lambda: "TEST"
 panel.start()
 panel.wait(20000)
 check(panel.report is None and panel.status and panel.status[0] == "bad", panel.status)
@@ -452,15 +572,85 @@ panel.start()
 panel.wait(20000)
 check(panel.report is not None and panel.report.verdict == "ok", panel.status)
 snap("wolfram")
-# Seite ohne Prüfung: Knopf aus, Begründung sichtbar
+# Zählen: dieselbe Fläche mit einer Zahl-Prüfung
+page = tabs_of("zaehlen", "Serie 8·16")
+page.wolfram.build_checks = lambda appid: (lambda: A.run_wolfram_checks(
+    appid, page.KEY, dict(page.result_p), page.result, ask=lambda a, q: "60480"))
+page.wolfram.start()
+page.wolfram.wait(20000)
+check(page.wolfram.report is not None and page.wolfram.report.verdict == "ok", page.wolfram.status)
+page.wolfram.build_checks = lambda appid: (lambda: A.run_wolfram_checks(
+    appid, page.KEY, dict(page.result_p), page.result, ask=lambda a, q: "61"))
+page.wolfram.start()
+page.wolfram.wait(20000)
+check(page.wolfram.report.verdict == "bad")
+# Seite ohne Prüfung: kein Wolfram-Reiter, der Grund steht fest
 pg = win.pages[2]
 win.set_page(2)
 pg.load_example(A.EXAMPLES["praedikate"][0][0])
 pg.wait()
-check(not pg.wolfram.btn.isEnabled() and pg.wolfram.unavailable)
-# Ohne AppID und ohne Ergebnis stürzt nichts ab
+check(3 not in pg.tabs and pg.wolfram_why)
 pg.wolfram.status = None
 pg.wolfram.render()
+
+# Aufgaben: Lösung zeigen und auf demselben Knopf wieder verbergen
+au = win.page_aufgaben
+win.set_stack(13)
+check(au.liste.count() > 300 and not au.gezeigt and au.btn.text() == "Lösung zeigen")
+au.drop.picked.emit("SW10")
+check(au.liste.count() == 39 and all(k.startswith(("SW10", "LG10")) for k in au.keys), au.keys[:3])
+au.liste.setCurrentRow(1)
+check(au.btn.text() == "Lösung zeigen")
+au.btn.click()
+check(au.gezeigt and au.btn.text() == "Lösung verbergen" and au.view.vm is not None and len(au.view.vm.steps) > 1)
+au.btn.click()
+check(not au.gezeigt and au.btn.text() == "Lösung zeigen")
+au.liste.setCurrentRow(2)
+au.btn.click()
+au.liste.setCurrentRow(3)
+check(not au.gezeigt, "andere Aufgabe: Lösung wieder verborgen")
+au.drop.picked.emit("Alle")
+# jede Aufgabe lässt sich öffnen und lösen, ohne dass die Seite abstürzt (Stichprobe je Woche)
+for w in range(1, 13):
+    au.drop.picked.emit(f"SW{w}")
+    check(au.liste.count() > 0, w)
+    au.liste.setCurrentRow(0)
+    au.btn.click()
+    check(au.gezeigt)
+    au.btn.click()
+au.drop.picked.emit("Alle")
+snap("aufgaben")
+
+# Einstellungen: Effekte, Zahlenformat, Farbschema; AppID mit Verbindungstest (Attrappe)
+dlg = A.EinstellungenDialog(win)
+dlg.show()
+app.processEvents()
+check(dlg.cb_an.isChecked() and A.PARTIKEL.an)
+dlg.cb_an.setChecked(False)
+dlg.seg_fmt.set_value(1)
+dlg.seg_fmt.changed.emit(1)
+dlg._save()
+check(A.einstellung("partikel", True, bool) is False and not A.PARTIKEL.an, "Effekte abschaltbar")
+check(A.einstellung("dezimal", False, bool) is True and win.pages[0].decimal and win.page_aufgaben.decimal)
+win.pages[0].load_example("Serie 1·3: 2.10(365) → Bruch")
+win.pages[0].wait()
+check(win.pages[0].vm.decimal, "Zahlenformat aus den Einstellungen gilt")
+snap("einstellungen")
+dlg.close()
+_selftest = A.network_selftest
+A.network_selftest = lambda appid="", timeout=20: [("DNS", True, "ok"), ("Wolfram|Alpha", False, "AppID abgelehnt")]
+dlg = A.EinstellungenDialog(win)
+dlg.show()
+dlg._testen()
+for _ in range(50):
+    app.processEvents()
+    time.sleep(0.02)
+check(True)
+A.network_selftest = _selftest
+dlg.close()
+QSettings(*A.SETTINGS).clear()
+win.apply_settings()
+check(A.PARTIKEL.an and not win.pages[0].decimal, "Zurücksetzen stellt die Voreinstellung her")
 
 # Tabellen: Zeilenmarkierung
 from PySide6.QtGui import QImage                            # noqa: E402
@@ -476,7 +666,7 @@ colors = {img.pixelColor(x, y).name() for x in range(0, 200, 6) for y in range(0
 check(A.T["green_soft"] in colors and A.T["red_soft"] in colors and A.T["hi_soft"] in colors, colors)
 box.close()
 
-# Zeichnung: Mausrad zoomt, Doppelklick setzt zurück, Hover zeigt Koordinaten
+# Zeichnung: Mausrad zoomt, Doppelklick setzt zurück, Hover zeigt Koordinaten; hohe Bilder rollen
 import matplotlib.pyplot as plt                              # noqa: E402
 from types import SimpleNamespace as NS                      # noqa: E402
 pc = A.PlotCanvas()
@@ -492,6 +682,13 @@ check(tuple(ax_.get_xlim()) == tuple(xl0), "Reset")
 pc._on_move(NS(inaxes=ax_, xdata=2.0, ydata=0.0, x=0, y=0))
 check("Kurve: 4.000" in pc.readout.text(), pc.readout.text())
 pc.clear()
+pc.resize(520, 300)
+pc.show()
+tall, _ax = plt.subplots(figsize=(6, 14))
+pc.show_figure(tall)
+app.processEvents()
+check(pc.canvas.height() > pc.scroll.viewport().height(), "hohe Zeichnung rollt statt zu schrumpfen")
+pc.close()
 
 # Orb als Ladeanzeige
 win.pages[0].view.busy("Rechne …")
@@ -499,19 +696,37 @@ check(win.pages[0].view.message[0] == "busy")
 app.processEvents()
 win.pages[0].view.restyle()
 
-# Animation: Reiter ist da, Ergebnis kommt an, Rendern liefert ein MP4 (nur mit manimgx/Manim)
-pg = win.pages[0]
-check(pg.seg_out.options[-1] == "Animation" and pg.anim.result is not None or pg.anim.result is None)
-pg.compute()
-pg.wait()
-check(pg.anim.result is pg.result and pg.result is not None, "Animation bekommt das Ergebnis")
-if A.dk_anim and A.dk_anim.manim_available()[0]:
-    pg.anim.start()
-    end = time.time() + 120
-    while pg.anim.busy and time.time() < end:
+# MoviePlayer mit QVideoSink: ein Film aus ffmpeg erscheint als Bild im Label
+import shutil, subprocess, tempfile                          # noqa: E402
+if shutil.which("ffmpeg") and A.QVideoSink is not None:
+    mp4 = os.path.join(tempfile.mkdtemp(prefix="dmatkit_t_"), "t.mp4")
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=15:duration=2",
+                    "-pix_fmt", "yuv420p", "-c:v", "libx264", mp4], check=True)
+    mp = A.MoviePlayer()
+    mp.resize(500, 320)
+    mp.show()
+    mp.load(mp4)
+    end = time.time() + 15
+    while time.time() < end and (mp.screen.pixmap() is None or mp.screen.pixmap().isNull()):
         app.processEvents()
         time.sleep(0.02)
-    check(pg.anim.path is not None and pg.anim.path.exists(), pg.anim.status.text())
+    check(mp.loaded and mp.screen.pixmap() is not None and not mp.screen.pixmap().isNull(), "Bild aus QVideoSink")
+    mp.stop()
+    mp.close()
+    check(A.playable(__import__("pathlib").Path(mp4)).exists())
+else:
+    print("MoviePlayer: ffmpeg oder QtMultimedia fehlt, übersprungen")
+
+# Animation: Reiter ist da, Ergebnis kommt an, Rendern liefert ein MP4 (nur mit manimgx)
+pg = tabs_of("logik", "(A ∨ B) ∧ ¬C")
+check("Animation" in pg.seg_out.options)
+check(pg.anim.ready == A.manim_state()[0] and "Rechenweg" in pg.anim.scenes and "Wahrheitstabelle Schritt für Schritt" in pg.anim.scenes, pg.anim.scenes)
+if A.manim_state()[0]:
+    pg.anim.render()
+    pg.anim.wait(240000)
+    check(pg.anim.player.loaded, pg.anim.status.text())
+else:
+    print("manimgx fehlt: Rendern übersprungen")
 pg.anim.shutdown()
 
 win.close()
