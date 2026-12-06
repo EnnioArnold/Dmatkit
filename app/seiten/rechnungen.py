@@ -570,8 +570,8 @@ GRAPHEN = [
 ]
 
 SPEZIALGRAPHEN = [
-    Action("family", "Vollständig, regulär, K_{n,m}", "Kantenzahl und Zeichnung (Aufgabe 1, Lerngerüst a, b)",
-           [F("sf", "Graph", "choice", "complete", options=(("complete", "vollständig Kₙ"), ("regular", "k-regulär"), ("kbip", "vollständig bipartit Kₙ,ₘ")), w=260),
+    Action("family", "Vollständig, regulär, bipartit", "Kantenzahl und Zeichnung (Aufgabe 1, Lerngerüst a, b)",
+           [F("sf", "Graph", "choice", "complete", options=(("complete", "vollständig K(n)"), ("regular", "k-regulär"), ("kbip", "vollständig bipartit K(n, m)"))),
             F("sn", "n", default="7", w=100), F("sk", "k bzw. m", default="3", w=100)]),
     Action("clique", "Cliquenzahl", "grösste Menge paarweise benachbarter Knoten (Lerngerüst c)", [GRAPH_T]),
     Action("match", "Perfektes Matching", "Paarung aller Knoten; sonst der Grund (Aufgaben 3, 4)", [GRAPH_T]),
@@ -579,7 +579,7 @@ SPEZIALGRAPHEN = [
            [F("so", "Person: mögliche Aufgaben", default="A: 1, 2; B: 1; C: 2, 3", ph="Person: Aufgaben, mit Strichpunkt getrennt")]),
     Action("countm", "Matchings zählen", "Matchings mit k Kanten im Kₙ (Aufgabe 5)", [F("cn", "n", default="6", w=100), F("ck", "k", default="2", w=100)]),
     Action("bip", "Bipartit?", "Zweiteilung L/R oder ein Kreis ungerader Länge (Aufgaben 6 bis 8)", [GRAPH_T]),
-    Action("maxbip", "Kanten eines Kₗ,ᵣ", "grösste Kantenzahl bei n Knoten insgesamt (Aufgabe 8)", [F("mn", "n", default="10", w=100)]),
+    Action("maxbip", "Grösster bipartiter Graph", "grösste Kantenzahl bei n Knoten insgesamt (Aufgabe 8)", [F("mn", "n", default="10", w=100)]),
     Action("euler", "Euler-Formel", "|V| − |E| + |F| = 2; genau eine Grösse darf fehlen (Aufgabe 9, Lerngerüst e)",
            [F("ev", "|V|", default="8", w=100), F("ee", "|E|", default="11", w=100), F("ef", "|F|", default="", w=100)]),
     Action("pbound", "Schranken planar", "|E| ≤ 3·|V| − 6 bzw. 2·|V| − 4 ohne Dreiecke (Aufgaben 10, 11)",
@@ -591,7 +591,7 @@ SPEZIALGRAPHEN = [
            [F("tg", "Graph", default="A-B, A-C, C-D, C-E", ph="A-B, B-C"), F("gr", "Wurzel (leer = nur prüfen)", default="A", w=200)]),
     Action("treenum", "Zahlen am Baum", "Kanten eines Baums mit n Knoten; Knoten eines k-fachen Baums mit Tiefe d (Aufgaben 14, 15)",
            [F("tn", "n Knoten", default="10", w=120), F("tk", "k (Verzweigung)", default="3", w=140), F("td", "Tiefe d", default="8", w=110),
-            F("tw", "Rechnung", "choice", "edges", options=(("edges", "Kanten (n − 1)"), ("nodes", "grösster k-facher Baum")), w=260)]),
+            F("tw", "Rechnung", "choice", "edges", options=(("edges", "Kanten (n − 1)"), ("nodes", "grösster k-facher Baum")))]),
 ]
 
 @dataclass
@@ -816,7 +816,7 @@ EX_SPEZIALGRAPHEN = [
     _ex("Matchings mit 2 Kanten im K₆", "countm", cn="6", ck="2"),
     _ex("Bipartit: Viereck", "bip", gt="A-B, B-C, C-D, D-A"),
     _ex("Nicht bipartit: Dreieck", "bip", gt="A-B, B-C, C-A"),
-    _ex("Serie 12·8: grösster Kₗ,ᵣ mit 10 Knoten", "maxbip", mn="10"),
+    _ex("Serie 12·8: grösster bipartiter Graph mit 10 Knoten", "maxbip", mn="10"),
     _ex("Lerngerüst 12e: 8 Pfosten, 11 Drähte", "euler", ev="8", ee="11", ef=""),
     _ex("Schranke: 6 Knoten, 9 Kanten, bipartit", "pbound", pv="6", pe="9", et="ja"),
     _ex("K₄ ist planar", "planar"),
