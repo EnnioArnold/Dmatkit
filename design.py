@@ -136,17 +136,6 @@ ANIM_DARK = dict(background=SURFACE_DEEP, text=ON_DARK, muted=ASH, accent=HERO_G
                  highlight="#3a2016", good="#3dbf85", bad=HERO_GLOW, soft=DIVIDER_DARK_SOLID)
 ANIM_LIGHT = ANIM
 
-# --- Alt-Namen (der alte ElevenLabs-Stand; die App stellt auf die neuen um) ----
-# shortcut: nur Brücke, damit app/dmatkit_qt.py bis zur Umstellung läuft; danach löschen.
-SUCCESS, ERROR = BADGE_SUCCESS, PRIMARY_DEEP
-MUTED, MUTED_SOFT = MUTE, ASH
-MINT, PEACH, LAVENDER, SKY, ROSE = HERO_GLOW, HERO_PINK, SURFACE_BONE, HERO_PINK, HERO_GLOW
-R_CARD, R_INPUT, R_PILL = RADIUS["lg"], RADIUS["sm"], 20      # Qt kennt kein 9999px
-SHADOW_HOVER = (0, 0, 0, 0)                                    # flach: keine Schatten
-T_FAST, T_PAGE = 150, 220
-UI_FONTS, DISPLAY_FONTS, MONO_FONTS = FONT_UI, FONT_DISPLAY, FONT_MONO
-LETTER_SPACING = 0.0
-
 # --- Mitgelieferte Schriften --------------------------------------------
 FONT_DIR = Path(__file__).resolve().parent / "assets" / "fonts"
 
