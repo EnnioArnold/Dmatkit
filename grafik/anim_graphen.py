@@ -70,6 +70,12 @@ def aus(s, punkt):
     return [punkt[0].animate.set_fill(s.th.background, 1).set_stroke(s.th.text), punkt[1].animate.set_color(s.th.text)]
 
 
+def tausche(s, alt, neu, links: bool = False):
+    """Animation: `alt` geht in die neue Beschriftung `neu` über, an derselben Stelle (mittig oder linksbündig)."""
+    neu.move_to(alt, aligned_edge=s.mod.LEFT) if links else neu.move_to(alt)
+    return s.mod.Transform(alt, neu)
+
+
 def job_from_handshake(G, *, theme: Theme | None = None, quality: str = "low", title: str = "") -> AnimationJob:
     """Auftrag 'handshake': Kante für Kante zählen alle Grade mit; `handshake(G)` prüft Σ g(X) = 2·|E|."""
     G, d = graph_daten(G)
@@ -109,11 +115,6 @@ def build_scenes():
     from .anim_kern import bauen
     Basis = bauen()
 
-    def tausche(alt, neu, links=False):
-        """Transform auf eine neue Beschriftung an derselben Stelle (Text mittig oder linksbündig)."""
-        neu.move_to(alt, aligned_edge=LEFT) if links else neu.move_to(alt)
-        return Transform(alt, neu)
-
     class HandshakeScene(Basis):
         """Jede Kante hat zwei Enden: beide Gradzähler steigen um 1, die Summe wächst um 2."""
 
@@ -145,10 +146,10 @@ def build_scenes():
                 werte[a] += 1
                 werte[b] += 1
                 self.play(linien[j - 1].animate.set_stroke(th.accent, 7),
-                          tausche(zaehler[a], self.txt(str(werte[a]), 26, th.accent)),
-                          tausche(zaehler[b], self.txt(str(werte[b]), 26, th.accent)),
-                          tausche(e_txt, self.txt(f"Kanten |E| = {j}", 28), True),
-                          tausche(s_txt, self.txt(f"Σ g(X) = {2 * j}", 28, th.accent), True),
+                          tausche(self, zaehler[a], self.txt(str(werte[a]), 26, th.accent)),
+                          tausche(self, zaehler[b], self.txt(str(werte[b]), 26, th.accent)),
+                          tausche(self, e_txt, self.txt(f"Kanten |E| = {j}", 28), True),
+                          tausche(self, s_txt, self.txt(f"Σ g(X) = {2 * j}", 28, th.accent), True),
                           run_time=0.8 * tempo)
                 self.play(linien[j - 1].animate.set_stroke(th.text, 3.5),
                           zaehler[a].animate.set_color(th.text), zaehler[b].animate.set_color(th.text),
