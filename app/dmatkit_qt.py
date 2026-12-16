@@ -1065,10 +1065,6 @@ class RichLabel(QLabel):
                 out.append(esc)
         self.setText("".join(out))
 
-    def heightForWidth(self, w: int) -> int:
-        return super().heightForWidth(w)
-
-
 class FormulaLabel(QWidget):
     """
     Eine Zeile (oder ein paar Zeilen) gesetzter Formel, in Textfarbe gezeichnet.
@@ -1290,6 +1286,8 @@ class ResultView(QScrollArea):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWidgetResizable(True)
+        # Immer sichtbar: ein an- und abschaltender Balken liess Qt endlos umbrechen (Absturz).
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
         self.setFrameShape(QFrame.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.host = QWidget()
@@ -2608,7 +2606,7 @@ class ToolPage(QWidget):
         self.inputs: dict[str, QWidget] = {}
         self.previews: dict[str, QLabel] = {}
         self.figure_job_id = 0
-        self.tabs = [0]
+        self.tabs = [0, 1, 2, 3]
         self.wolfram_why = ""
 
         outer = QVBoxLayout(self)
@@ -2699,15 +2697,22 @@ class ToolPage(QWidget):
         right.addWidget(self.card_out, 1)
         head = QHBoxLayout()
         head.setSpacing(10)
-        self.seg_out = Segmented(["Rechenweg"], 0, pad=26)
+        TABS = list(TAB_NAMES.values())
+        # Gleich breite Segmente nach derselben Regel wie in Lial und ANA.
+        self.seg_out = Segmented(TABS, 0, seg_width=max(98, int(max(QFontMetricsF(FONTS.f(13)).horizontalAdvance(t) for t in TABS)) + 32))
         self.seg_out.changed.connect(lambda i: self.stack_out.setCurrentIndex(self.tabs[i]))
         head.addWidget(self.seg_out)
-        self.lbl_status = label("", 12, "ter")
-        head.addWidget(self.lbl_status)
         head.addStretch(1)
-        self.btn_export = pill("Export  ⌄", "secondary", self.open_export_menu, small=True)
-        head.addWidget(self.btn_export)
         self.card_out.lay.addLayout(head)
+        # Status und Export unter den Tabs: die Kopfzeile bleibt wie in Lial und ANA.
+        tools = QHBoxLayout()
+        self.lbl_status = label("", 11, "ter")
+        tools.addWidget(self.lbl_status)
+        tools.addStretch(1)
+        self.btn_export = pill("Exportieren  ⌄", "secondary", self.open_export_menu, small=True)
+        tools.addWidget(self.btn_export)
+        self.card_out.lay.addSpacing(10)
+        self.card_out.lay.addLayout(tools)
         self.card_out.lay.addSpacing(12)
         self.stack_out = QStackedWidget()
         # Mit Auswahl, nicht pauschal: eine Regel ohne Auswahl vererbt sich auf
@@ -2895,7 +2900,7 @@ class ToolPage(QWidget):
         self.seg_fmt.set_value(int(self.decimal))
         self.set_err("")
         if self.result is None or self.result_p.get("action") != act.key:
-            update_tabs(self, False, False, False)
+            update_tabs(self, True, True, True)
             self.anim.set_scenes(self.anim_scenes())
 
     def set_action_label(self, name: str):
